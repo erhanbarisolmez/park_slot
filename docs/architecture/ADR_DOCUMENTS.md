@@ -455,6 +455,116 @@ hiçbir sinyal üretmediği için Seçenek 3 lehine bırakıldı.
 
 ---
 
+## ADR-013: GAP #11 — Kamera Doluluk Sinyalini `anomaly_detection`'a Bağlama (tasarım, henüz uygulanmadı, kod değişikliği yok)
+
+**Context:** Edge (`park_slot`), `PredictionLog` (`src/park_slot/services/prediction_log.py`)
+üzerinden zaten üç proxy operasyonel sinyal hesaplıyor:
+- `flip_rate_per_hour`: slot başına saatte onaylı durum değişimi sayısı
+  (anormal yüksekse kararsız tahmin/bozuk polygon işareti).
+- `unknown_rate`: durum değişimlerinin UNKNOWN'a düşme oranı (güven
+  çöküşü/olası drift).
+- `avg_confidence`: pencere içindeki ortalama CNN güveni.
+
+Ama bu üçü de **tamamen pod-local** — `StateStore.on_change` callback'i
+olarak sadece bellekte/JSONL'e yazılıyor, `routes.py`'nin kendi debug HTTP
+endpoint'inden (`/quality` benzeri) okunabiliyor, hiçbir Kafka topic'ine
+yayınlanmıyor. Backend'deki `anomaly_detection` modülü ise bugün SADECE
+`selfpark.event.parkEntry.v0`/`parkExit.v0` (bariyer/turnike) event'lerini
+tüketiyor (`ParkingAnomalyDetector`) — kamera doluluk verisine hiç
+dokunmuyor. Madde 2'nin (Kafka'nın camera detection akışında gerçek bir
+omurga olması) çözülmüş olması (Aşama 2/6) bu GAP'ın ön-koşuluydu ve artık
+sağlanmış durumda.
+
+**Problem:** `flip_rate`/`unknown_rate`/`avg_confidence` sinyalini merkezi
+analize (GAP #11) nasıl taşırız — edge'in zaten hesapladığı değeri periyodik
+olarak mı yayınlatırız, yoksa backend'de yeniden mi hesaplarız?
+
+**Anahtar bulgu (bu oturumda doğrulandı):** `flip_rate_per_hour` ve
+`unknown_rate`'in ikisi de, edge veya Avro şemasında HİÇBİR değişiklik
+gerekmeden, zaten Kafka'da akan `selfpark.mqtt.cameraSlotChanged.v1`
+(`CameraSlotChangedEvent.avsc`) event'lerinden türetilebilir — şema zaten
+`cameraCode`, `parkInfoId`, `slotId`, `currentStatus` (UNKNOWN dahil),
+`timestamp` alanlarını taşıyor; bu event her onaylı durum değişiminde (yani
+`PredictionLog.record()`'u tetikleyen AYNI `StateStore.on_change` çağrısında)
+üretiliyor. Tek eksik olan `avg_confidence` — bu ADR-012'nin zaten tespit
+ettiği AYNI ön-koşula bağımlı (confidence skoru `mqtt_publisher.py`'nin
+payload'ına hiç taşınmıyor, bkz. ADR-012 "Önemli ön-koşul" bölümü).
+
+**Tasarım (Decision):** Backend'de yeni bir gerçek-zamanlı Kafka Streams
+topolojisi, `SensorDataAnomalyDetector`'ın (battery degradation için 5-dk
+tumbling window kullanan) KURULU paternini izleyerek:
+
+- Yeni `CameraSlotHealthAnomalyDetector`, `selfpark.mqtt.cameraSlotChanged.v1`'i
+  **ikinci, bağımsız bir consumer group** ile tüketir (mevcut
+  `CentralEventConsumer`'ın `selfpark-group`'uyla çakışmaz — Kafka'da aynı
+  topic'i birden fazla consumer group'un bağımsız okuması zaten standart).
+- `(cameraCode, slotId)` anahtarıyla 1 saatlik tumbling window (edge'in
+  kendi `flip_rate_per_hour` biriminiyle tutarlı): pencere içindeki
+  durum-değişim sayısı (`flip_rate`) ve `currentStatus=="UNKNOWN"` oranı
+  (`unknown_rate`) hesaplanır.
+- Eşik aşıldığında (ilk değerler placeholder, gerçek operasyonel veriyle
+  kalibre edilmeli — ADR-007'nin "kanıtlanmamış ihtiyaca göre karar verme"
+  ilkesiyle tutarlı): mevcut genel `AnomalyDetectedEvent` şeması
+  (`entityType="PARKING_SLOT"`, `entityId="{cameraCode}-{slotId}"`,
+  `anomalyType=UNSTABLE_SLOT_DETECTION` / `HIGH_UNKNOWN_RATE`) ile
+  `selfpark.anomaly.alerts.v0`'a (zaten var, zaten `ConnectorReconciler`
+  auto-bind ile Elasticsearch'e bağlı) yazılır — `ParkingAnomalyDetector`/
+  `LockBoxAnomalyDetector`'ın bugün kullandığı AYNI çıkış yolu.
+- `avg_confidence`-bazlı bir anomali tipi (örn. `CONFIDENCE_COLLAPSE`) BU
+  TOPOLOJİYE sonradan eklenebilir, ama confidence skoru payload'a/şemaya
+  taşınana kadar (ADR-012'nin ön-koşulu) uygulanamaz — şimdilik kapsam dışı.
+
+**Neden `anomaly-detection-metrics` (`anomaly.detection.event.metrics.v0`,
+METRIC kategorisi) topic'i değil:** Registry'de tanımlı ama bugün hiçbir
+üretici/tüketicisi olmayan (tamamen boş) bir topic — kullanmak yeni,
+test edilmemiş bir wiring açardı. `selfpark.anomaly.alerts.v0` zaten canlı,
+zaten Elasticsearch'e bağlı, zaten aynı türde (ALERT kategorisi) alert'ler
+taşıyor; mevcut yolu yeniden kullanmak ek risk almıyor.
+
+**Options (edge'den mi backend'de mi hesapla):**
+1. **Backend'de yeniden hesapla** (seçilen) — edge/Avro'ya hiç dokunmadan,
+   zaten akan veriden Kafka Streams ile türet.
+2. Edge'in zaten hesapladığı `get_quality_metrics()` çıktısını periyodik
+   olarak (yeni bir "edge health" producer'ı ile) Kafka'ya yayınlat.
+
+**Decision:** Seçenek 1. Seçenek 2, aynı agregasyon mantığını iki yerde
+(edge + varsayımsal backend-side dashboard) tutmayı gerektirirdi; ayrıca
+ADR-003'ün (Edge State Ownership) sınırıyla daha tutarlı: edge gerçek-zamanlı
+yerel doğruluğun sahibi, backend zaten-replike-edilmiş merkezi/analitik
+görünümün sahibi — operasyonel sağlık metriğini merkezi tarafta, merkezi
+veriden türetmek bu ayrımı bozmuyor. Ayrıca Seçenek 1, 3 kamera pod'unun
+hiçbirini değiştirmeden/redeploy etmeden uygulanabilir (daha düşük risk).
+
+**Trade-offs:** Seçenek 1, edge'in `PredictionLog`'unun TAM OLARAK gördüğü
+ham-kare seviyesindeki titreşimi değil, zaten Kafka'ya ulaşmış onaylı
+değişiklikleri görür — pratikte aynı veri (her ikisi de AYNI
+`StateStore.on_change` tetikleyicisine dayanıyor) ama edge'in outbox'ı
+(Aşama 1) bir mesajı iletemezse (nadir, retry'lı) backend'in penceresi o
+mesajı asla görmez; edge'in kendi `PredictionLog`'u yine de görür/loglar.
+Kabul edilebilir: Aşama 1'in outbox+retry'ı zaten bu kaybı nadir kılıyor, ve
+backend'in görüşü downstream tüketiciler (anomaly_detection, Elasticsearch,
+operatör dashboard'u) için zaten "gerçekte ne işlendi"nin tek otoriter
+kaynağı.
+
+**Consequences:** Bugün uygulanmıyor — P3, acil değil. Uygulandığında:
+yeni bir `CameraSlotHealthAnomalyDetector` sınıfı +
+`AnomalyDetectionTopologyInitializer`'a kayıt + eşik değerleri için
+`application.yml`'de yeni bir `@ConfigurationProperties` bloğu (ADR-010'un
+kademeli/tetikleyici-eşik yaklaşımıyla tutarlı: önce placeholder eşiklerle
+canlıya çık, gerçek veriyle kalibre et). `avg_confidence` sinyali, ADR-012'nin
+confidence-plumbing ön-koşulu çözülürse bu AYNI topolojiye ücretsiz bir
+yükseltme olarak eklenebilir — iki ADR'nin ön-koşulu paylaşıldığı için
+hangisi önce yapılırsa diğerine kısayol açar.
+
+**Rejected Alternatives:** Edge'in `get_quality_metrics()`'ini periyodik
+Kafka producer'ı ile yayınlatmak (Seçenek 2, yukarıda) — gereksiz ikinci bir
+edge→Kafka kanalı ve agregasyon mantığı duplikasyonu nedeniyle reddedildi.
+`anomaly-detection-metrics` placeholder topic'ini aktifleştirmek — mevcut,
+test edilmiş `selfpark.anomaly.alerts.v0` yolu yerine kullanmanın somut bir
+faydası yok, sadece ek risk.
+
+---
+
 ## Kaynaklar (Section 8 doğrulaması)
 
 - Kafka idempotent producer gereksinimleri (`acks=all`, `retries>0`, `max.in.flight.requests.per.connection≤5`): [Confluent — Optimizing for Durability](https://docs.confluent.io/cloud/current/client-apps/optimizing/durability.md), [Conduktor — Idempotent Producers](https://docs.conduktor.io/learn/advanced/producers/idempotent-producers)
