@@ -370,7 +370,7 @@ genişletmiyor — ayrı bir karar.
 
 ---
 
-## ADR-012: Çok Kameralı Çakışan Slotlarda Kafka-Korelasyonlu Füzyon (tasarım, henüz uygulanmadı, kod değişikliği yok)
+## ADR-012: Çok Kameralı Çakışan Slotlarda Kafka-Korelasyonlu Füzyon (Çözüldü — 2026-12-03, park_slot PR #1 + selfpark-backend PR #16/#18)
 
 **Context:** ADR-009, aynı fiziksel slotu farklı açılardan gören birden
 fazla kameranın linklenmesi için operatör-onaylı bir yaklaşım önerdi ve
@@ -397,20 +397,24 @@ füzyon kararını `anomaly_detection` (GAP #11) için nasıl görünür kılar�
 - Yeni, hafif bir **"fiziksel grup" link tablosu** eklenir: N adet
   `park_slot_id`'yi "aynı fiziksel alan" olarak gruplar. Grup ataması
   ADR-009'daki "otomatik eşleştirme yapma" ilkesiyle tutarlı şekilde
-  operatör-onaylı kalır. Somut şema taslağı (kesin karar değil, başlangıç
-  noktası — `CameraSlotIdentity`'nin flat-tablo+unique-kısıt stiliyle
-  tutarlı): `physical_slot_group(id, park_info_id, label, created_at)` +
-  `physical_slot_group_member(group_id, park_slot_id,
-  UNIQUE(group_id, park_slot_id))` — `camera_slot_identity`/V018'e
-  dokunmaz, ayrı bir tablo.
+  operatör-onaylı kalır. **Uygulandı (V024, selfpark-backend):**
+  `physical_slot_group(id, park_info_id, label, created_at)` +
+  `physical_slot_group_member(id, group_id, raw_slot_id UNIQUE)` —
+  `camera_slot_identity`/V018'e dokunmaz, ayrı bir tablo. İlk taslaktan
+  FARK: üyelik kanonik `park_slot_id` ile DEĞİL, ham `raw_slot_id`
+  (`"{cameraCode}-{slotId}"`, Kafka event'inin üzerinde zaten mevcut) ile
+  anahtarlanıyor — kanonik ID ancak Kafka tüketiminden SONRA DB'ye
+  yazıldığı için füzyon consumer'ı (bağımsız/eşzamanlı tükettiği için) o
+  yazıma güvenemiyordu; implementasyon sırasında bulunan düzeltme.
 - Kafka zaten her iki kameranın ham event'lerini (delta+snapshot
   topic'leri, ADR-005 partition key, retention) tutuyor — bu amaçla ek
   bir depolama gerekmiyor.
-- Yeni bir **korelasyon/füzyon consumer'ı**, SADECE linklenmiş gruplar
-  için, Kafka'dan her iki kameranın ham event'lerini okuyup güven
-  skoruyla birleştirir ve tek bir konsolide "grup durumu" kaydını DB'ye
+- **Uygulandı:** yeni bir `PhysicalSlotGroupFusionDetector` (füzyon Streams
+  topolojisi), SADECE linklenmiş gruplar için, Kafka'dan her iki kameranın
+  ham event'lerini okuyup güven skoruyla birleştirir ve tek bir konsolide
+  "grup durumu" kaydını (`PhysicalGroupStatusConsumer` üzerinden) DB'ye
   yazar. Linksiz (bugünkü tüm) slotlar hiç etkilenmez — mevcut doğrudan
-  yazım yolu aynen çalışmaya devam eder. Somut şablon: `GAP #11`/ADR-013
+  yazım yolu aynen çalışmaya devam eder. Şablon: `GAP #11`/ADR-013
   kapsamında eklenen `CameraSlotHealthAnomalyDetector`'ın Kafka Streams
   deseni (`groupBy().windowedBy().aggregate()` + `suppress
   (untilWindowCloses)` + Kafka tiplerinden ayrıştırılmış saf bir
@@ -483,11 +487,20 @@ bir "güven/anlaşmazlık" alanı ve `anomaly_detection` entegrasyonu
 gerektiriyor, ama füzyon kararının NEDEN öyle verildiğini izlenebilir
 kılıyor.
 
-**Consequences:** Bugün uygulanmıyor. Gerçek çakışan-görüş-alanlı kamera
-kurulumu planlandığında, hem edge (confidence'ı payload'a ekle) hem Avro
-şema hem backend (grup tablosu + korelasyon consumer + anomaly_detection
-entegrasyonu) değişikliği gerektiren ayrı bir faz olarak ele alınmalı —
-ADR-009'un saha-işi gerekçesiyle aynı mantık.
+**Consequences:** Uygulandı (2026-12-03, 3 PR'lık dizi): edge (`park_slot`
+PR #1) confidence'ı `outbox`/`mqtt_publisher.py` sınırından MQTT payload'ına
+taşıdı; backend (`selfpark-backend` PR #16) aynı confidence'ı Avro şemasına
+(`CameraDetectionEvent.confidences`, `CameraSlotChangedEvent.confidence`) ve
+DTO/handler/converter zincirine taşıdı; backend (PR #18) `physical_slot_group`/
+`physical_slot_group_member`/`physical_slot_group_status` tablolarını,
+operatör-onaylı `PhysicalSlotGroupController`'ı ve
+`CameraSlotHealthAnomalyDetector` şablonunu izleyen
+`PhysicalSlotGroupFusionDetector`'ı (Seçenek 3, ağırlıklı füzyon +
+anlaşmazlıkta mevcut `SELFPARK_ANOMALY_ALERTS`'e sinyal) ekledi. Her üç PR
+de test edilip deploy edildi, sağlık kontrolüyle doğrulandı. Gerçek
+çakışan-görüş-alanlı bir kurulum hâlâ yok — bu implementasyon test
+edilemeyecek bir varsayımla ilerledi, gerçek kurulum geldiğinde
+`evaluateGroupWindow`'daki eşikler/kurallar yeniden kalibre edilmeli.
 
 **Rejected Alternatives:** `camera_slot_identity`/`explicitParkSlotId`
 carryover'ı doğrudan linkleme için kullanmak — V018'in UNIQUE kısıtına
