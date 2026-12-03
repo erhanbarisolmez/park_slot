@@ -565,6 +565,57 @@ faydası yok, sadece ek risk.
 
 ---
 
+## ADR-014: Çoklu-Instance Hazırlığı — Kafka RF≥2 + WS Fan-out + MQTT Tek-Aktif-Bridge (GAP #8/#14/#15) (tasarım, henüz uygulanmadı, kod değişikliği yok)
+
+**Backend-only** (selfpark-backend) — park_slot/edge'de hiçbir değişiklik gerekmiyor; edge zaten MQTT'ye tek bir yayıncı olarak konuşuyor, bu ADR'nin üç alt-kararı da MQTT broker'ın ARKASINDAKİ (backend) tarafı ilgilendiriyor.
+
+**Context:** `docker-compose.yaml`'daki açık uyarı yorumu (satır 141-149) ve `ARCHITECTURE_GAP_ANALYSIS.md` madde 8/14/15, `selfpark-backend`'e `deploy.replicas>1` eklenmeden ÖNCE kapatılması gereken üç bağımsız P1 önkoşulu işaret ediyor:
+- **GAP #8:** Kafka tek-broker (KRaft, RF=1 her yerde) — gerçek SPOF, `acks=all` ek replica olmadığı için kozmetik.
+- **GAP #14:** WS broadcast'i backend'in kendi in-memory STOMP broker'ına yapılıyor (`WebSocketConfig.java:27`, `enableSimpleBroker`, harici relay yok) — `replicas>1` olunca farklı bir instance'a bağlı client, güncellemeyi WS'den hiç görmez.
+- **GAP #15:** MQTT girişi `cleanSession=true` + auto-ack (`MqttConnectionConfig.java`) + sabit `mqtt.client.id=smartlock-server` (`application.yml:369`); iki handler da (`CameraDetectionMqttHandler`, `CameraSlotChangedMqttHandler`) Kafka'ya best-effort async publish edip dönen `CompletableFuture`'ı hiç tüketmiyor.
+
+Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sorunu değil (GAP analizinin kendi notu: "gerçek üretim ölçeğine kadar aciliyeti yok"). Kullanıcı bu paketi şimdi **tasarlamayı**, ama uygulamayı `replicas>1`'e geçiş kararı fiilen alınana kadar ERTELEMEYİ seçti (ADR-009/012 ile aynı kapsam disiplini).
+
+**Not (adlandırma):** `IMPLEMENTATION_ROADMAP.md`'de bu iş daha önce yer tutucu olarak "Aşama 8" diye anılmıştı (Aşama 7'nin "Kapsam dışı" notunda). O isim sonradan farklı, ilişkisiz bir işe verildi (selfpark-backend PR #8/#9, Kafka poison-pill dayanıklılığı + topic auto-create kapatma, "Aşama 8a/8b"). Bu paket fiilen uygulanacağı zaman **"Aşama 9"** olarak adlandırılmalı — roadmap'teki "Aşama 8" referansları artık yanıltıcı, sadece tarihsel.
+
+### Alt-karar 1 — GAP #8: Kafka RF≥2
+
+**Options:** (1) mevcut tek-broker'ı bırak, (2) 3-broker KRaft, RF=3, `min.insync.replicas=2`, (3) 2-broker, RF=2, `min.insync.replicas=1`.
+
+**Decision:** Seçenek 2. Seçenek 3 reddedildi — RF=2/min.insync=1'de tek broker kaybında ISR 1'e düşer; ardından İKİNCİ bir broker kaybında (arka arkaya) veri kaybı riski RF=3'e göre çok daha yüksek, "neredeyse aynı karmaşıklık için daha az güvence".
+
+**Operasyonel uyarı (kod değişikliği değil, planlama gerektirir):** Kafka'da bir topic'in RF'si `kafka-topics.sh --alter` ile DOĞRUDAN artırılamaz — `kafka-reassign-partitions.sh` ile replica atamasının elle genişletilmesi gerekir. `docker-compose.yaml`'a 2 broker eklemek ve `KafkaTopicInitializer`'ın `default-replication-factor`'ını 3'e çekmek sadece YENİ oluşturulacak topic'leri etkiler — var olan ~9-13 topic (STREAM+DLQ) için tek seferlik bir reassignment runbook'u ayrıca gerekir.
+
+**Trade-offs:** 3 broker, local dev-compose'ta bile +2 container (CPU/RAM) ve KRaft controller quorum'unun 3 node'a çıkması anlamına gelir. Bugünkü 3-kameralık ölçekte bu maliyetin karşılığı yok — GAP #8'in kendi "yalnızca gerçek üretim ölçeğinde" notuyla tutarlı, bu yüzden erteleniyor.
+
+**Consequences (uygulanırsa):** `docker-compose.yaml`'a `kafka-broker-2`/`kafka-broker-3`, `KAFKA_CONTROLLER_QUORUM_VOTERS` güncellemesi, `KAFKA_DEFAULT_REPLICATION_FACTOR` env'i 3'e, var olan topic'ler için reassignment runbook'u.
+
+### Alt-karar 2 — GAP #14: WS fan-out → Redis Pub/Sub relay
+
+**Decision:** Redis Pub/Sub relay (kullanıcı onayı, 2026-12-03) — ADR-007'nin zaten öngördüğü tetikleyici an: "ADR-006 tamamlanıp gerçek bir yatay ölçekleme ihtiyacı ortaya çıktığında Redis Pub/Sub eklenir." Ayrı bir Kafka fan-out topic'i alternatifi reddedildi — her instance'ın TÜM delta'ları tüketmek zorunda kalması (gereksiz yük tekrarı) ve ADR-007'nin zaten kaydedilmiş kararını görmezden gelmesi nedeniyle.
+
+**Mekanizma (implementasyon zamanında netleşecek, bu ADR olası yolu kaydediyor):** Gerçek bir STOMP broker relay (RabbitMQ) DEĞİL — Redis'i ikinci bir dağıtım katmanı olarak kullanmak: `CameraSlotChangeConsumer` kendi `SimpMessagingTemplate`'ine yazmanın yanında aynı payload'ı Redis'e `publish` eder; her instance kendi `RedisMessageListenerContainer`'ıyla dinler ve SADECE kendi bağlı WS session'larına dağıtır. RabbitMQ eklemeden Redis Pub/Sub ile aynı sonucu (instance'lar-arası fan-out) almak "en az karmaşıklık" ilkesiyle tutarlı.
+
+**Trade-offs:** Redis Pub/Sub kalıcı değildir (ADR-007'de zaten not edildi) — bir instance Redis'e bağlı değilken mesaj kaybolursa, o instance'a bağlı WS client'ları güncellemeyi WS'den kaçırır (REST ile hâlâ çekilebilir, anlık değil). Kafka'nın yerine geçmiyor, sadece son-kilometre WS dağıtımı.
+
+**Consequences:** Yeni bileşen: Redis (`docker-compose.yaml`'a `redis` servisi). `CameraSlotChangeConsumer`'a Redis publish adımı + her instance'ta bir dinleyici eklenir. STOMP subscription yetkilendirmesi (ADR-007'de "ayrıca denetlenmeli" diye işaretlenmişti) bu PR'a dahil edilmeli.
+
+### Alt-karar 3 — GAP #15: MQTT girişi → Tek-aktif-bridge (leader election)
+
+**Decision:** Tek-aktif-bridge (kullanıcı onayı, 2026-12-03) — sadece BİR backend instance MQTT broker'a (mosquitto) bağlanır, diğerleri pasif kalır. GAP analizinin kendi önerisi olan "clientId benzersizleştir" alternatifi tek başına YETERSİZ — MQTT pub/sub'da paylaşılan subscription olmadan her mesaj TÜM bağlı client'lara gider (N instance = her event N kere işlenir); "clientId benzersizleştir + `$share/` shared subscription" alternatifi de reddedildi, çünkü mosquitto'nun bunu MQTTv3.1.1 client'lar için güvenilir desteklediği doğrulanmamış, ve bu projenin tekrarlanan "kanıtlanmamış/doğrulanmamış bir broker-özel davranışa bağımlı kalma" karşıtı tercihiyle (ADR-006/007'nin reddettiği alternatiflerle aynı mantık) tutarsız.
+
+**Mekanizma:** Postgres tabanlı lease (`SELECT ... FOR UPDATE SKIP LOCKED` ile kilitlenen tek satırlı bir leader tablosu + periyodik heartbeat/renew). Lease'i tutan instance MQTT adapter'ı (`MessageProducer.start()`) aktif eder, diğerleri pasif kalır (`stop()`); lease süresi dolup yenilenmezse başka bir instance devralır. ZooKeeper/etcd tabanlı leader election alternatifi reddedildi — Postgres zaten var, yeni bir operasyonel bileşen gerektirmiyor.
+
+**Trade-offs:** Lease'i tutan instance çökerse, yeni lider seçilene kadar (lease timeout, örn. 10-15s heartbeat + 30s timeout) MQTT girişi durur — kısa ama sıfır değil. Tamamen aktif-aktif bir modelden (duplicate-delivery riskiyle gelirdi) daha güvenli, ama "anlık" değil.
+
+**Consequences:** `manualAcks=true` + senkron Kafka send sıralaması (GAP #15'in orijinal önerisi) artık GEREKSİZ — tek-aktif modelde zaten tek bir instance var, aynı anda iki yazım riski yok; bu bir basitleşme. `mqtt.client.id` sabit kalabilir (tek instance bağlandığı için çakışma riski yok). Yeni: lease tablosu + scheduler + MQTT adapter'ın runtime start/stop'a bağlanması.
+
+**İlginç bulgu (bu paketin kapsamı değil, not edilmeye değer):** Aşama 7'nin `(epoch,seq)` koşullu upsert'i, aktif-aktif alternatifte oluşacak duplicate-delivery'yi DB seviyesinde zaten zararsız kılıyordu (aynı `(epoch,seq)` ile gelen ikinci bir yazım `WHERE (epoch,seq) daha yeni` koşuluna çarpıp no-op olurdu) — bu, tek-aktif-bridge'in "zorunlu" değil "daha az karmaşık ve öngörülebilir" olduğu için seçildiğini gösteriyor, DB bütünlüğü için aktif-aktif de teknik olarak güvenli olurdu (sadece MQTT/Kafka yükü ve DLQ gürültüsü N'e katlanırdı).
+
+**Rejected Alternatives:** "Şimdi implement et" (kapsam sorusu) — kullanıcı reddetti, GAP #8'in kendi "yalnızca gerçek üretim ölçeğinde" notuyla tutarlı. Ayrı Kafka fan-out topic'i (GAP #14) — ADR-007'nin kararını görmezden gelirdi. clientId benzersizleştirme + shared subscription (GAP #15) — doğrulanmamış broker davranışına bağımlılık.
+
+---
+
 ## Kaynaklar (Section 8 doğrulaması)
 
 - Kafka idempotent producer gereksinimleri (`acks=all`, `retries>0`, `max.in.flight.requests.per.connection≤5`): [Confluent — Optimizing for Durability](https://docs.confluent.io/cloud/current/client-apps/optimizing/durability.md), [Conduktor — Idempotent Producers](https://docs.conduktor.io/learn/advanced/producers/idempotent-producers)

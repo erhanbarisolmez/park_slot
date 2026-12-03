@@ -519,6 +519,13 @@ send + clientId benzersizleştirme/tek-aktif-bridge) bilerek bu planın
 KAPSAMI DIŞINDA tutuldu — bu iki PR'a (a/b/c) dahil edilmeyecek, `replicas>1`'e
 geçiş kararı alındığında ayrı bir Aşama 8 olarak ele alınacak.
 
+> **Güncelleme (2026-12-03):** GAP #8/#14/#15 paketi artık **tasarlandı**
+> (bkz. `ADR_DOCUMENTS.md` ADR-014, ve aşağıda Aşama 9). Yukarıdaki "Aşama 8"
+> adı bu arada ilişkisiz bir işe verildiği için (Kafka poison-pill dayanıklılığı
+> + topic auto-create kapatma, selfpark-backend PR #8/#9, "Aşama 8a/8b"),
+> bu paket fiilen uygulanacağı zaman **"Aşama 9"** olarak anılacak — "Aşama 8"
+> referansı artık yanıltıcı, sadece tarihsel.
+
 **Uygulama PR bölünmesi (plan onaylandıktan sonra):**
 - **PR (a0) — AFTER_COMMIT düzeltmesi (ÖNCE çıkar):** `SlotOccupancyChangedEvent`
   + `@TransactionalEventListener(AFTER_COMMIT)` dinleyici + WS broadcast/notify
@@ -572,6 +579,50 @@ geçiş kararı alındığında ayrı bir Aşama 8 olarak ele alınacak.
 > GAP #14/#15 (WS fan-out, MQTT manualAcks/clientId) kasıtlı olarak bu
 > planın dışında bırakıldı — yukarıdaki "Kapsam dışı — Aşama 8" notu
 > hâlâ geçerli, `replicas>1`'e geçiş kararı alındığında ele alınacak.
+
+---
+
+## Aşama 9 — Çoklu-Instance Hazırlığı (GAP #8/#14/#15) — tasarım, henüz uygulanmadı (ADR-014)
+
+**Durum:** Tasarlandı (2026-12-03). Kod/altyapı değişikliği YOK — kullanıcı
+kararı: `replicas>1`/multi-broker geçiş kararı fiilen alınana kadar bu bir
+uygulama planı değil, kayıtlı bir tasarım. Tam detay/gerekçe
+`ADR_DOCUMENTS.md` ADR-014'te. Backend-only — park_slot/edge'de değişiklik
+gerekmiyor.
+
+**Tetikleyici:** `docker-compose.yaml` satır 141-149'daki uyarı yorumunun
+işaret ettiği gibi, `selfpark-backend`'e `deploy.replicas>1` eklenmeden veya
+`docker compose up --scale selfpark-backend=N` kullanılmadan ÖNCE bu üç
+alt-kararın UYGULANMIŞ olması gerekiyor — tasarlanmış olması yetmiyor.
+
+**Alt-kararlar (özet, gerekçe ADR-014'te):**
+1. **GAP #8 (Kafka RF≥2):** 3-broker KRaft cluster, `default.replication.factor=3`,
+   `min.insync.replicas=2`. Operasyonel uyarı: var olan topic'lerin RF'si
+   `kafka-topics.sh --alter` ile artırılamaz — `kafka-reassign-partitions.sh`
+   ile tek seferlik bir replica-atama migrasyonu gerekir, ayrı bir
+   runbook/PR maddesi olmalı.
+2. **GAP #14 (WS fan-out):** Redis Pub/Sub relay — `CameraSlotChangeConsumer`
+   her kabul edilen yazımda Redis'e de publish eder, her instance kendi
+   `RedisMessageListenerContainer`'ıyla dinleyip yalnızca kendi bağlı WS
+   session'larına dağıtır. STOMP subscription yetkilendirmesi (ADR-007'nin
+   notu) bu PR'a dahil edilmeli.
+3. **GAP #15 (MQTT girişi):** Tek-aktif-bridge — Postgres tabanlı
+   `SELECT ... FOR UPDATE SKIP LOCKED` lease + heartbeat; lease'i tutan
+   instance MQTT adapter'ı aktif eder, diğerleri pasif kalır. Bu model
+   seçildiği için GAP #15'in orijinal önerisi olan `manualAcks` + senkron
+   Kafka-send sıralaması GEREKSİZ hale gelir (tek instance zaten aktif
+   olduğu için duplicate-yazım riski yok) — basitleşen bir sonuç.
+
+**Bağımlılık:** Aşama 7'den (epoch/seq, Tamamlandı) bağımsız çalışabilir.
+Aşama 7'nin koşullu upsert'i, GAP #15'in aktif-aktif alternatifinde oluşacak
+duplicate-delivery'yi DB seviyesinde zaten zararsız kılıyordu — bu,
+tek-aktif-bridge'in "zorunlu" değil "daha az karmaşık ve öngörülebilir"
+olduğu için seçildiğini gösteriyor (ADR-014'te not edildi), ama Aşama 9'un
+kendi kararı bu korumaya hiç ihtiyaç duymuyor.
+
+**Sıra:** Bağımsız üç alt-iş (RF artırma, Redis relay, MQTT lease) paralel/
+ayrı PR'lar olarak ele alınabilir; aralarında teknik bir sıralama
+zorunluluğu yok.
 
 ---
 
