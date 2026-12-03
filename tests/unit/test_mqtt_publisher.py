@@ -30,11 +30,17 @@ class FakeMqttClient:
             self.on_connect(self, None, None, reason_code)
 
 
-def make_status(slots: dict[int, SlotStatus], camera_id: str = "cam1") -> ParkingStatus:
+def make_status(
+    slots: dict[int, SlotStatus], camera_id: str = "cam1", confidences: dict[int, float] | None = None
+) -> ParkingStatus:
+    confidences = confidences or {}
     return ParkingStatus(
         camera_id=camera_id,
         total_slots=len(slots),
-        slots=[SlotState(id=sid, label=f"S{sid}", status=status) for sid, status in slots.items()],
+        slots=[
+            SlotState(id=sid, label=f"S{sid}", status=status, confidence=confidences.get(sid, 0.0))
+            for sid, status in slots.items()
+        ],
     )
 
 
@@ -56,7 +62,11 @@ def test_publish_includes_unknown_slots():
     assert qos == 1
     import json
     body = json.loads(payload)
-    assert body == {"slots": {"CAM-001-1": "EMPTY", "CAM-001-2": "OCCUPIED", "CAM-001-3": "UNKNOWN"}, "epoch": None}
+    assert body == {
+        "slots": {"CAM-001-1": "EMPTY", "CAM-001-2": "OCCUPIED", "CAM-001-3": "UNKNOWN"},
+        "epoch": None,
+        "confidences": {"CAM-001-1": 0.0, "CAM-001-2": 0.0, "CAM-001-3": 0.0},
+    }
 
 
 def test_publish_prefixes_slot_ids_with_camera_code():
@@ -72,7 +82,7 @@ def test_publish_prefixes_slot_ids_with_camera_code():
 
     import json
     body = json.loads(client.published[0][1])
-    assert body == {"slots": {"CAM-002-1": "EMPTY"}, "epoch": None}
+    assert body == {"slots": {"CAM-002-1": "EMPTY"}, "epoch": None, "confidences": {"CAM-002-1": 0.0}}
 
 
 def test_dedup_skips_identical_snapshot():
@@ -223,7 +233,7 @@ def test_enable_startup_snapshot_sends_immediately_when_already_connected():
     client = FakeMqttClient(connected=True)
     publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
 
-    publisher.enable_startup_snapshot(lambda: {1: "EMPTY", 2: "OCCUPIED"})
+    publisher.enable_startup_snapshot(lambda: ({1: "EMPTY", 2: "OCCUPIED"}, {}))
 
     assert len(client.published) == 1
     topic, payload, _ = client.published[0]
@@ -239,7 +249,7 @@ def test_enable_startup_snapshot_includes_given_epoch():
     client = FakeMqttClient(connected=True)
     publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
 
-    publisher.enable_startup_snapshot(lambda: {1: "EMPTY"}, epoch=1732600000000)
+    publisher.enable_startup_snapshot(lambda: ({1: "EMPTY"}, {}), epoch=1732600000000)
 
     import json
     body = json.loads(client.published[0][1])
@@ -253,7 +263,7 @@ def test_enable_startup_snapshot_sends_on_later_connect():
     client = FakeMqttClient(connected=False)
     publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
 
-    publisher.enable_startup_snapshot(lambda: {1: "EMPTY"})
+    publisher.enable_startup_snapshot(lambda: ({1: "EMPTY"}, {}))
     assert len(client.published) == 0
 
     client.simulate_connect()
@@ -281,7 +291,11 @@ def test_on_slot_change_uses_state_store_snapshot():
     assert len(client.published) == 1
     import json
     body = json.loads(client.published[0][1])
-    assert body == {"slots": {"CAM-001-1": "EMPTY", "CAM-001-2": "OCCUPIED"}, "epoch": None}
+    assert body == {
+        "slots": {"CAM-001-1": "EMPTY", "CAM-001-2": "OCCUPIED"},
+        "epoch": None,
+        "confidences": {"CAM-001-1": 0.0, "CAM-001-2": 0.0},
+    }
 
 
 def test_publish_raw_includes_given_epoch():
@@ -331,3 +345,55 @@ def test_publish_slot_changed_includes_given_epoch():
     import json
     body = json.loads(client.published[0][1])
     assert body["epoch"] == 1732600000000
+
+
+def test_publish_slot_changed_includes_given_confidence():
+    """GAP #20/ADR-012 (ön-koşul): confidence verilirse delta payload'ına dahil edilmeli."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+
+    publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3, confidence=0.87)
+
+    import json
+    body = json.loads(client.published[0][1])
+    assert body["confidence"] == 0.87
+
+
+def test_publish_slot_changed_omits_confidence_key_when_not_given():
+    """confidence verilmezse payload'a hiç eklenmemeli (null olarak da değil) -
+    eski çağrı yerleri/testlerin tam payload eşitliği bozulmasın."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+
+    publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3)
+
+    import json
+    body = json.loads(client.published[0][1])
+    assert "confidence" not in body
+
+
+def test_publish_raw_includes_given_confidences():
+    """GAP #20/ADR-012 (ön-koşul): confidences verilirse snapshot payload'ına
+    slots ile PARALEL bir map olarak dahil edilmeli, camera_code prefix'i
+    slots ile aynı şekilde uygulanmalı."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+
+    publisher.publish_raw({1: "EMPTY", 2: "OCCUPIED"}, confidences={1: 0.6, 2: 0.93})
+
+    import json
+    body = json.loads(client.published[0][1])
+    assert body["confidences"] == {"CAM-001-1": 0.6, "CAM-001-2": 0.93}
+
+
+def test_publish_raw_omits_confidences_key_when_not_given():
+    """confidences verilmezse (veya boşsa) payload'a hiç eklenmemeli - eski
+    çağrı yerleri/testlerin tam payload eşitliği bozulmasın."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+
+    publisher.publish_raw({1: "EMPTY"})
+
+    import json
+    body = json.loads(client.published[0][1])
+    assert "confidences" not in body

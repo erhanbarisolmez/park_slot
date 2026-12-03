@@ -54,6 +54,7 @@ class Outbox:
                     status        TEXT NOT NULL,
                     prev_status   TEXT,
                     version       INTEGER NOT NULL,
+                    confidence    REAL NOT NULL DEFAULT 0,
                     created_at    INTEGER NOT NULL,
                     sent_at       INTEGER,
                     attempt_count INTEGER NOT NULL DEFAULT 0
@@ -88,6 +89,17 @@ class Outbox:
                     "  SELECT COALESCE(MAX(o.version), 0) FROM outbox o WHERE o.slot_id = slot_state.slot_id"
                     ")"
                 )
+
+            # GAP #20/ADR-012: outbox kuyruk tablosu önceden confidence taşımıyordu
+            # (slot_state zaten taşıyordu, ama confidence outbox->publish sınırında
+            # düşüyordu). Eski bir DB dosyası bu kolonu taşımayabilir - idempotent
+            # ALTER TABLE ile tamamlanır (seq migration'ıyla aynı desen). Backfill
+            # gerekmez: bekleyen (sent_at IS NULL) satırlar restart'tan sağ çıkan
+            # geçici kuyruk kayıtları, 0 varsayılanı en kötü ihtimalle bir sonraki
+            # gerçek değişimde düzelir.
+            outbox_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(outbox)")}
+            if "confidence" not in outbox_columns:
+                self._conn.execute("ALTER TABLE outbox ADD COLUMN confidence REAL NOT NULL DEFAULT 0")
 
     def load_or_generate_epoch(self) -> int:
         """Aşama 7 (PR b): process başına BİR KEZ üretilen, restart'tan bağımsız
@@ -137,9 +149,9 @@ class Outbox:
                 )
 
                 self._conn.execute(
-                    "INSERT INTO outbox (slot_id, status, prev_status, version, "
-                    "created_at, sent_at, attempt_count) VALUES (?, ?, ?, ?, ?, NULL, 0)",
-                    (slot_id, status, prev_status, next_seq, now),
+                    "INSERT INTO outbox (slot_id, status, prev_status, version, confidence, "
+                    "created_at, sent_at, attempt_count) VALUES (?, ?, ?, ?, ?, ?, NULL, 0)",
+                    (slot_id, status, prev_status, next_seq, confidence, now),
                 )
 
     def on_slot_change(self, state: SlotState) -> None:
@@ -170,23 +182,31 @@ class Outbox:
             rows = self._conn.execute("SELECT slot_id, status FROM slot_state").fetchall()
             return {slot_id: status for slot_id, status in rows}, max_id
 
-    def read_full_state(self) -> dict[int, str]:
+    def read_full_state(self) -> tuple[dict[int, str], dict[int, float]]:
         """slot_state tablosunun TAM anlık görüntüsü - outbox'taki bekleyen
         durumdan bağımsız. Sadece restart/ilk bağlantıda BİR KEZ (ADR-001
         snapshot, bkz. __main__.py) kullanılır; periyodik reconciliation
-        (ADR-008) bu turun kapsamı dışında."""
-        with self._lock:
-            rows = self._conn.execute("SELECT slot_id, status FROM slot_state").fetchall()
-            return {slot_id: status for slot_id, status in rows}
+        (ADR-008) bu turun kapsamı dışında.
 
-    def read_pending_changes(self, limit: int = 200) -> list[tuple[int, int, str, Optional[str], int]]:
+        GAP #20/ADR-012: dönüş artık (statuses, confidences) ikilisi -
+        confidence snapshot kanalına da taşınabilsin (ön-koşul, füzyon kuralı
+        henüz uygulanmadı)."""
+        with self._lock:
+            rows = self._conn.execute("SELECT slot_id, status, confidence FROM slot_state").fetchall()
+            statuses = {slot_id: status for slot_id, status, _confidence in rows}
+            confidences = {slot_id: confidence for slot_id, _status, confidence in rows}
+            return statuses, confidences
+
+    def read_pending_changes(self, limit: int = 200) -> list[tuple[int, int, str, Optional[str], int, float]]:
         """Bekleyen outbox satırlarını id sırasıyla (id, slot_id, status,
-        prev_status, version) olarak döner - ADR-001 delta yayını için
-        OutboxWorker'ın kullandığı yol. read_pending (tam snapshot) hâlâ ayrı
-        bir yetenek olarak duruyor, artık OutboxWorker tarafından çağrılmıyor."""
+        prev_status, version, confidence) olarak döner - ADR-001 delta yayını
+        için OutboxWorker'ın kullandığı yol. read_pending (tam snapshot) hâlâ
+        ayrı bir yetenek olarak duruyor, artık OutboxWorker tarafından
+        çağrılmıyor (confidence bilerek ona eklenmedi - kullanılmayan bir
+        metodu gereksiz genişletmemek için)."""
         with self._lock:
             return self._conn.execute(
-                "SELECT id, slot_id, status, prev_status, version FROM outbox "
+                "SELECT id, slot_id, status, prev_status, version, confidence FROM outbox "
                 "WHERE sent_at IS NULL ORDER BY id ASC LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -278,9 +298,9 @@ class OutboxWorker:
             return True
 
         last_sent_id = None
-        for row_id, slot_id, status, prev_status, version in rows:
+        for row_id, slot_id, status, prev_status, version, confidence in rows:
             if self._publisher.publish_slot_changed(
-                slot_id, prev_status, status, version, epoch=self._outbox.epoch
+                slot_id, prev_status, status, version, confidence=confidence, epoch=self._outbox.epoch
             ):
                 last_sent_id = row_id
             else:
@@ -312,10 +332,12 @@ class OutboxWorker:
         if self._publishing_paused:
             return True
 
-        full_state = self._outbox.read_full_state()
+        full_state, full_confidences = self._outbox.read_full_state()
         if not full_state:
             return True
-        return self._publisher.publish_raw(full_state, epoch=self._outbox.epoch, bypass_dedup=True)
+        return self._publisher.publish_raw(
+            full_state, confidences=full_confidences, epoch=self._outbox.epoch, bypass_dedup=True
+        )
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True, name="outbox-worker")

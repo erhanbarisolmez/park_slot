@@ -22,6 +22,13 @@ restart'tan bağımsız - bkz. services/outbox.py Outbox.load_or_generate_epoch)
 Geriye uyumluluk için opsiyonel (varsayılan None -> JSON'da null) - eski
 OutboxWorker/test çağrıları epoch vermeden de çalışır.
 
+GAP #20/ADR-012 (ön-koşul): her iki payload'a opsiyonel confidence bilgisi
+eklenebilir ("confidence" tekil slot için, "confidences" tam snapshot için) -
+ama "epoch"ten farklı olarak, verilmediğinde/boş olduğunda anahtar HİÇ
+eklenmez (null olarak da değil) - mevcut testlerin/tüketicilerin tam payload
+eşitliği beklentisini bozmamak için. Değer verilince eklenir, backend
+tarafında bu ADR'nin füzyon tüketicisi dışında hiçbir şey bu alanı okumaz.
+
 Koordinat/layout bilgisi bu akışın parçası değildir; o, tools/register_slot_layout.py
 ile bir kez ayrı kaydedilir (bkz. o dosyanın docstring'i).
 
@@ -92,7 +99,9 @@ class MqttPublisher:
             logger.error("MQTT broker'a bağlanılamadı: %s", e)
             return None
 
-    def enable_startup_snapshot(self, provider: Callable[[], dict], epoch: Optional[int] = None) -> None:
+    def enable_startup_snapshot(
+        self, provider: Callable[[], tuple[dict, dict]], epoch: Optional[int] = None
+    ) -> None:
         """Bağlantı kurulduğunda (ilk bağlantı veya herhangi bir sonraki
         yeniden bağlanma) en güncel tam state'i best-effort snapshot olarak
         gönder.
@@ -110,6 +119,10 @@ class MqttPublisher:
         saati bozuk bir pod'un reconnect anındaki snapshot'ı epoch=null
         giderdi - tam da backend'in epoch-bazlı ileri-kaymış-saat korumasına
         en çok ihtiyaç duyulan anda o koruma devre dışı kalırdı.
+
+        provider: GAP #20/ADR-012 (ön-koşul) ile sözleşmesi (statuses, confidences)
+        ikilisi döndürecek şekilde değişti (eskiden sadece statuses dict'i) -
+        Outbox.read_full_state ile aynı imza.
         """
         if self._client is None:
             return
@@ -129,10 +142,10 @@ class MqttPublisher:
     def _send_snapshot(self) -> None:
         if self._snapshot_provider is None:
             return
-        full_state = self._snapshot_provider()
+        full_state, full_confidences = self._snapshot_provider()
         if not full_state:
             return
-        sent = self.publish_raw(full_state, epoch=self._snapshot_epoch)
+        sent = self.publish_raw(full_state, confidences=full_confidences, epoch=self._snapshot_epoch)
         logger.info(
             "Bağlantı snapshot'ı gönderildi: %d slot (ok=%s)", len(full_state), sent,
         )
@@ -154,9 +167,16 @@ class MqttPublisher:
 
     def publish(self, parking_status: ParkingStatus) -> bool:
         slot_statuses = {slot.id: slot.status.value.upper() for slot in parking_status.slots}
-        return self.publish_raw(slot_statuses)
+        confidences = {slot.id: slot.confidence for slot in parking_status.slots}
+        return self.publish_raw(slot_statuses, confidences=confidences)
 
-    def publish_raw(self, slot_statuses: dict, epoch: Optional[int] = None, bypass_dedup: bool = False) -> bool:
+    def publish_raw(
+        self,
+        slot_statuses: dict,
+        confidences: Optional[dict] = None,
+        epoch: Optional[int] = None,
+        bypass_dedup: bool = False,
+    ) -> bool:
         """slot_id -> status string haritasını yayınlar. OutboxWorker'ın tek
         giriş noktası - dönüş değeri (True=başarılı, False=başarısız/atlandı)
         outbox'ın bir kaydı 'gönderildi' işaretleyip işaretlemeyeceğini belirler.
@@ -194,11 +214,21 @@ class MqttPublisher:
         }
 
         with self._lock:
+            # Dedup KASITLI olarak sadece status'e (payload_slots) bakıyor -
+            # confidence frame-to-frame doğal olarak dalgalanır, dedup anahtarına
+            # dahil edilseydi durağan bir sahnede bile her çağrı "değişti"
+            # sayılıp dedup'ın flood-önleme amacını boşa çıkarırdı.
             if not bypass_dedup and payload_slots == self._last_payload:
                 return True
 
         topic = f"selfpark/camera/{self._settings.camera_code}/detection"
-        body = json.dumps({"slots": payload_slots, "epoch": epoch})
+        body_dict = {"slots": payload_slots, "epoch": epoch}
+        if confidences:
+            body_dict["confidences"] = {
+                f"{self._settings.camera_code}-{sid}": confidence
+                for sid, confidence in confidences.items()
+            }
+        body = json.dumps(body_dict)
         try:
             info = self._client.publish(topic, body, qos=self._settings.qos)
             if info is not None and getattr(info, "rc", 0) != 0:
@@ -218,6 +248,7 @@ class MqttPublisher:
         prev_status: Optional[str],
         status: str,
         version: int,
+        confidence: Optional[float] = None,
         epoch: Optional[int] = None,
     ) -> bool:
         """ADR-001 delta kanalı - OutboxWorker'ın tek giriş noktası (normal
@@ -227,19 +258,25 @@ class MqttPublisher:
         gelmez.
 
         epoch: Aşama 7 (PR b), process başına kalıcı epoch - opsiyonel
-        (varsayılan None), eski çağrı yerleri/testler etkilenmez."""
+        (varsayılan None), eski çağrı yerleri/testler etkilenmez.
+
+        confidence: GAP #20/ADR-012 (ön-koşul) - opsiyonel, verilmezse
+        payload'a hiç eklenmez (bkz. modül docstring'i)."""
         if self._client is None or not self._client.is_connected():
             return False
 
         topic = f"selfpark/camera/{self._settings.camera_code}/slotChanged"
-        body = json.dumps({
+        body_dict = {
             "slotId": f"{self._settings.camera_code}-{slot_id}",
             "previousStatus": prev_status,
             "currentStatus": status,
             "version": version,
             "epoch": epoch,
             "timestamp": int(time.time() * 1000),
-        })
+        }
+        if confidence is not None:
+            body_dict["confidence"] = confidence
+        body = json.dumps(body_dict)
         try:
             info = self._client.publish(topic, body, qos=self._settings.qos)
             if info is not None and getattr(info, "rc", 0) != 0:
