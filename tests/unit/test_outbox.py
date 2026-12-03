@@ -40,15 +40,24 @@ class FakePublisher:
         self.slot_changed_calls: list[tuple] = []
         self.epochs_received: list = []
         self.bypass_dedup_received: list = []
+        # GAP #20/ADR-012 (ön-koşul): confidence'ın publisher'a kadar ulaştığını
+        # ayrı takip eder - mevcut calls/slot_changed_calls şekillerini (ve
+        # onlara bağlı eski assertion'ları) bozmamak için.
+        self.confidences_received: list = []
+        self.slot_confidence_received: list = []
 
-    def publish_raw(self, slot_statuses: dict, epoch=None, bypass_dedup: bool = False) -> bool:
+    def publish_raw(self, slot_statuses: dict, confidences=None, epoch=None, bypass_dedup: bool = False) -> bool:
         self.calls.append(dict(slot_statuses))
+        self.confidences_received.append(dict(confidences) if confidences else None)
         self.epochs_received.append(epoch)
         self.bypass_dedup_received.append(bypass_dedup)
         return self.succeed
 
-    def publish_slot_changed(self, slot_id: int, prev_status, status: str, version: int, epoch=None) -> bool:
+    def publish_slot_changed(
+        self, slot_id: int, prev_status, status: str, version: int, confidence=None, epoch=None
+    ) -> bool:
         self.slot_changed_calls.append((slot_id, prev_status, status, version))
+        self.slot_confidence_received.append(confidence)
         self.epochs_received.append(epoch)
         if self.fail_on_slot_id is not None and slot_id == self.fail_on_slot_id:
             return False
@@ -300,7 +309,7 @@ def test_read_full_state_returns_all_slot_state_rows(tmp_path):
 
     # pending_count 0 olsa da slot_state hâlâ dolu olmalı.
     assert outbox.pending_count() == 0
-    assert outbox.read_full_state() == {1: "EMPTY", 2: "OCCUPIED"}
+    assert outbox.read_full_state() == ({1: "EMPTY", 2: "OCCUPIED"}, {1: 0.9, 2: 0.9})
 
 
 def test_load_or_generate_epoch_never_goes_backwards_across_restarts(tmp_path):
@@ -530,8 +539,78 @@ def test_read_pending_changes_returns_rows_in_id_order(tmp_path):
 
     rows = outbox.read_pending_changes()
 
-    assert [(slot_id, status, version) for _id, slot_id, status, _prev, version in rows] == [
+    assert [
+        (slot_id, status, version) for _id, slot_id, status, _prev, version, _confidence in rows
+    ] == [
         (1, "EMPTY", 1),
         (2, "OCCUPIED", 1),
         (1, "OCCUPIED", 2),
     ]
+
+
+def test_migration_adds_confidence_column_to_legacy_outbox_table(tmp_path):
+    """GAP #20/ADR-012 (ön-koşul): outbox tablosu önceden confidence
+    taşımıyordu - eski bir DB dosyası açıldığında idempotent ALTER TABLE ile
+    kolon eklenmeli, mevcut satırlar/record_change hiç bozulmamalı."""
+    db_path = str(tmp_path / "legacy_no_confidence.db")
+
+    legacy_conn = sqlite3.connect(db_path)
+    legacy_conn.executescript(
+        """
+        CREATE TABLE slot_state (
+            slot_id    INTEGER PRIMARY KEY,
+            status     TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0,
+            seq        INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE outbox (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            slot_id       INTEGER NOT NULL,
+            status        TEXT NOT NULL,
+            prev_status   TEXT,
+            version       INTEGER NOT NULL,
+            created_at    INTEGER NOT NULL,
+            sent_at       INTEGER,
+            attempt_count INTEGER NOT NULL DEFAULT 0
+        );
+        """
+    )
+    legacy_conn.commit()
+    legacy_conn.close()
+
+    outbox = Outbox(db_path=db_path)
+
+    columns = {row[1] for row in outbox._conn.execute("PRAGMA table_info(outbox)")}
+    assert "confidence" in columns
+
+    outbox.record_change(1, "OCCUPIED", 0.77)
+    rows = outbox.read_pending_changes()
+    assert rows[0][5] == 0.77  # (id, slot_id, status, prev_status, version, confidence)
+
+
+def test_flush_once_passes_confidence_to_publisher(tmp_path):
+    """GAP #20/ADR-012 (ön-koşul): record_change'e verilen confidence,
+    flush_once üzerinden publish_slot_changed'e kadar ulaşmalı."""
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "OCCUPIED", 0.92)
+    publisher = FakePublisher(succeed=True)
+    worker = OutboxWorker(outbox, publisher)
+
+    worker.flush_once()
+
+    assert publisher.slot_confidence_received == [0.92]
+
+
+def test_snapshot_once_passes_confidences_to_publisher(tmp_path):
+    """GAP #20/ADR-012 (ön-koşul): read_full_state'in confidence map'i,
+    snapshot_once üzerinden publish_raw'a kadar ulaşmalı."""
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "EMPTY", 0.81)
+    outbox.record_change(2, "OCCUPIED", 0.95)
+    publisher = FakePublisher(succeed=True)
+    worker = OutboxWorker(outbox, publisher)
+
+    worker.snapshot_once()
+
+    assert publisher.confidences_received == [{1: 0.81, 2: 0.95}]
