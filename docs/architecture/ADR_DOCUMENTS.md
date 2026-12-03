@@ -397,7 +397,12 @@ füzyon kararını `anomaly_detection` (GAP #11) için nasıl görünür kılar�
 - Yeni, hafif bir **"fiziksel grup" link tablosu** eklenir: N adet
   `park_slot_id`'yi "aynı fiziksel alan" olarak gruplar. Grup ataması
   ADR-009'daki "otomatik eşleştirme yapma" ilkesiyle tutarlı şekilde
-  operatör-onaylı kalır.
+  operatör-onaylı kalır. Somut şema taslağı (kesin karar değil, başlangıç
+  noktası — `CameraSlotIdentity`'nin flat-tablo+unique-kısıt stiliyle
+  tutarlı): `physical_slot_group(id, park_info_id, label, created_at)` +
+  `physical_slot_group_member(group_id, park_slot_id,
+  UNIQUE(group_id, park_slot_id))` — `camera_slot_identity`/V018'e
+  dokunmaz, ayrı bir tablo.
 - Kafka zaten her iki kameranın ham event'lerini (delta+snapshot
   topic'leri, ADR-005 partition key, retention) tutuyor — bu amaçla ek
   bir depolama gerekmiyor.
@@ -405,7 +410,18 @@ füzyon kararını `anomaly_detection` (GAP #11) için nasıl görünür kılar�
   için, Kafka'dan her iki kameranın ham event'lerini okuyup güven
   skoruyla birleştirir ve tek bir konsolide "grup durumu" kaydını DB'ye
   yazar. Linksiz (bugünkü tüm) slotlar hiç etkilenmez — mevcut doğrudan
-  yazım yolu aynen çalışmaya devam eder.
+  yazım yolu aynen çalışmaya devam eder. Somut şablon: `GAP #11`/ADR-013
+  kapsamında eklenen `CameraSlotHealthAnomalyDetector`'ın Kafka Streams
+  deseni (`groupBy().windowedBy().aggregate()` + `suppress
+  (untilWindowCloses)` + Kafka tiplerinden ayrıştırılmış saf bir
+  değerlendirme fonksiyonu), `groupBy` anahtarı `park_slot_id` yerine
+  `group_id` olacak şekilde; `AnomalyDetectionTopologyInitializer`'a aynı
+  gevşek `build*Topology(StreamsBuilder)` konvansiyonuyla eklenir. Grup-
+  üyeliği çözümlemesi (`park_slot_id` → `group_id`) codebase'de hiç CDC/
+  değişiklik-akışı altyapısı olmadığı için bir Kafka-native (GlobalKTable)
+  join'le DEĞİL, `groupBy`'dan önceki stateless bir adımda event-başına
+  DAO sorgusuyla yapılmalı — mevcut `CameraSlotChangedConsumer`'ın zaten
+  her event için DB'ye gitmesiyle aynı konvansiyon.
 - `anomaly_detection` (GAP #11), bu korelasyon akışını yeni bir sinyal
   kaynağı olarak kullanabilir: linklenmiş iki kameranın sürekli
   anlaşmazlığı (biri OCCUPIED derken diğeri ısrarla EMPTY) kalibrasyon
@@ -420,6 +436,33 @@ payload'ları sadece `status`/`version` taşıyor). Güven-skoru bazlı füzyon
 için edge'in bu skoru event payload'ına eklemesi VE Avro şemasının
 (Aşama 2) bunu taşıması gerekir — backend-only bir değişiklik değil,
 edge+şema+backend'i birlikte kapsayan ayrı bir iş parçası.
+
+**Not (nüans, bu oturumda bulundu):** Slot'a atanan confidence bugün ZATEN
+iki sinyalin karışımı — `pipeline.py`'de bir slot'a bir araç atandığında
+CNN softmax confidence'ı `max(confidence, 0.9)` ile `VehicleDetector`
+tarafından EZİLİP üzerine yazılıyor (ham CNN skoru o noktada atılıyor).
+Confidence payload'a eklenince HANGİ sayının taşınacağı (muhtemelen
+ikisi de, ayrı alanlar olarak — ham CNN softmax'ı VE VehicleDetector'ın
+nihai/boost'lanmış değeri) implementasyon zamanında netleştirilmeli;
+bugün ikisi de edge state'inde ayrı ayrı mevcut, kaybolmuyor.
+
+**Edge'in Rolü — edge backend'den grup/config bilgisi istemeli mi?
+(bu oturumda araştırıldı, netleştirildi):** Hayır. Edge runtime'ı
+(`src/`, `__main__.py`) hiçbir zaman backend'e outbound REST çağrısı
+yapmıyor (tek HTTP kullanımı YouTube manifest indirme, backend'le
+ilgisiz); backend'de de kameranın kendi config/grup bilgisini çekebileceği
+bir GET endpoint'i yok — kamera kaydı ve slot-layout ikisi de ADMIN/
+MANAGER JWT'li, operatör-tetiklemeli endpoint'ler, edge tarafından hiç
+çağrılmıyor. `docs/architecture/CURRENT_STATE.md`'nin kendi ifadesiyle
+backend→edge yönü "hiç yok, otomatik tetikleyici yok." Bu füzyon
+tasarımı bu kurulu ilkeyle tutarlı kalıyor: edge'in davranışı (algıla +
+confidence'lı raporla) gruplu olsun olmasın birebir aynı — füzyon kararı
+tamamen backend'de, zaten akan Kafka event'leriyle, edge'in katılımı/
+bilgisi olmadan veriliyor. Yeni bir backend→edge config-pull kanalı açmak
+bu sistemde hiç olmayan bir mimari deseni ilk kez getirirdi; somut bir
+operatör-ekranı ihtiyacı (örn. teknisyenin sahada kendi kamerasının
+sürekli anlaşmazlıkta olduğunu yerinde görmesi) ortaya çıkarsa ayrıca ele
+alınabilir, ama bugün ne böyle bir ihtiyaç ne de gerçek bir kurulum var.
 
 **Options (confidence sinyali geldiğinde füzyon kuralı):**
 1. Hiçbir şey yapma — linkleme/korelasyon hiç kurulmaz, bugünkü durum.
@@ -451,7 +494,11 @@ carryover'ı doğrudan linkleme için kullanmak — V018'in UNIQUE kısıtına
 çarpıyor, reddedildi. Role-bazlı statik öncelik (örn. "ENTRY_FACING
 kamerası her zaman kazanır") değerlendirildi ama anlaşmazlığı veriden
 (confidence) değil varsayımdan çözdüğü için, ve `anomaly_detection`'a
-hiçbir sinyal üretmediği için Seçenek 3 lehine bırakıldı.
+hiçbir sinyal üretmediği için Seçenek 3 lehine bırakıldı. Edge'in
+backend'den kendi grup/çakışma durumunu sorgulaması (yeni bir backend→
+edge config-pull kanalı) — bu sistemde hiç var olmamış, belgelenmiş
+şekilde "yok" olan bir yönü ilk kez açardı ve edge'in davranışını
+değiştirmediği için gereksiz; reddedildi (bkz. "Edge'in Rolü").
 
 ---
 
