@@ -616,6 +616,41 @@ Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sor
 
 ---
 
+## ADR-015: GAP #18 — `notifyInterestedUsers`/`notifyOccupancyFilled` Hedefleme (Park Subscription Modeli) (tasarım, henüz uygulanmadı, kod değişikliği yok)
+
+**Not (konum düzeltmesi):** `ARCHITECTURE_GAP_ANALYSIS.md` madde 18'in kod referansı (`ParkOccupancyManager.java:267-270`) stale — GAP #16/17 PR'ında (PR #11) bu iki hook `ParkOccupancyManager`'dan `OccupancySocketNotifier.java:55-69`'a taşındı, gap satırı güncellenmemiş kalmıştı.
+
+**Context:** `OccupancySocketNotifier.onSlotOccupancyChanged` (AFTER_COMMIT) iki yöne de log-only stub çağırıyor: `becameAvailable` → `notifyInterestedUsers`, `becameOccupied` → `notifyOccupancyFilled`. İkisi de aynı TODO-stub konvansiyonunu taşıyor ("hedefleme/abonelik kuralı henüz tanımlı değil") — ikisinin de çözümü aynı eksik parça: **hangi kullanıcıların bir `parkInfoId` ile ilgilendiğini tutan bir tablo yok.**
+
+Mevcut altyapı taraması:
+- `NotificationToken(id, userId: String, token, registeredDateTime)` — sadece cihaz push-token'ını `userId`'ye bağlıyor, `parkInfoId` alanı yok.
+- `POST /api/v1/notificationToken` — `SecurityConfiguration.java:75,84` ile **`.permitAll()`**, login/JWT gerektirmiyor; `userId` client'ın gönderdiği serbest bir string, gerçek `User` entity'sine FK değil.
+- `FirebaseMessagingService.sendNotificationByToken` — token bazlı gönderim zaten çalışıyor, sadece "kime gönder" kararı eksik.
+- `models.user.User` entity'si var (gerçek login/JWT akışı için), ama `notificationToken` akışı bugün BUNA hiç dokunmuyor — iki dünya (kayıtlı kullanıcı vs anonim push-token sahibi) şu an kasıtlı/fiilen ayrık.
+
+**Problem (kullanıcı tarafından netleştirildi, 2026-12-03):** Bir parkla "ilgilenen" kişi sistemde kayıtlı bir hesap sahibi OLABİLİR ama olmak ZORUNDA değil (örn. hesap açmadan sadece push-token kaydettiren bir ziyaretçi). Hedefleme modeli bu ikisini de kapsamalı — sadece gerçek `User` FK'sine bağımlı bir tasarım, anonim tarafı dışarıda bırakır.
+
+**Options:**
+1. **Yeni abonelik tablosu, `NotificationToken.userId` ile AYNI gevşek (FK'siz) string kimlik üzerinden** (seçilen) — `park_subscription(user_id VARCHAR, park_info_id BIGINT, created_at)`. Mevcut `notificationToken` akışının zaten kurduğu "kayıt gerektirmeyen kimlik" sözleşmesiyle birebir tutarlı.
+2. Abonelik kaydını gerçek `User` entity'sine FK ile bağla (`user_id BIGINT REFERENCES users`) — login zorunlu.
+3. Kalıcı abonelik tablosu yerine ephemeral hedefleme: sadece o an `/topic/parkOccupancy/{id}`'e WS ile bağlı session'lara push dene.
+
+**Decision:** Seçenek 1. Seçenek 2 reddedildi — bugün `notificationToken` endpoint'i `.permitAll()` ve login akışından tamamen ayrık; aboneliği `User` FK'sine bağlamak, var olan anonim-push-token kullanıcılarını (bugünkü tek çalışan yol) hedefleme dışı bırakırdı, kullanıcının netleştirdiği gereksinimle çelişirdi. Seçenek 3 reddedildi — push bildiriminin TÜM amacı kullanıcı uygulamayı/WS bağlantısını açık tutmasa da bildirim alması (ADR-006/007'nin WS'i "anlık, kalıcı değil" olarak sınırlamasıyla aynı mantık); sadece o an bağlı session'ları hedeflemek push'u WS broadcast'in (zaten var) gereksiz bir kopyasına indirger.
+
+**Mekanizma (implementasyon zamanında netleşecek, bu ADR olası yolu kaydediyor):**
+- Yeni tablo: `park_subscription(user_id VARCHAR NOT NULL, park_info_id BIGINT NOT NULL, created_at, PRIMARY KEY(user_id, park_info_id))` — `NotificationToken.userId` ile aynı tip/anlam, FK yok (aynı sebeple: anonim kimlikleri dışlamamak).
+- Yeni, `.permitAll()` uçlu REST endpoint'leri (`notificationToken`'ın güvenlik modeliyle tutarlı): `POST /api/v1/parkSubscriptions {userId, parkInfoId}` (opt-in), `DELETE /api/v1/parkSubscriptions` (opt-out).
+- `OccupancySocketNotifier.notifyInterestedUsers`/`notifyOccupancyFilled`: log-only stub yerine `ParkSubscriptionDao.findAllByParkInfoId(parkInfo.getId())` ile `userId` listesi çekilir; her `userId` için `NotificationTokenDao.findAllByUserId(userId)` ile token(lar) bulunur; her token için `FirebaseMessagingService.sendNotificationByToken` çağrılır.
+- Gönderim `AlertNotificationService.processAnomalyAlert`'in zaten kullandığı `@Async("taskExecutor")` paterniyle asenkron yapılır — AFTER_COMMIT listener'ın WS broadcast'ini (zaten aynı metodda, önce çalışıyor) FCM ağ çağrısı için bloke etmemesi için; bir token'ın gönderimi patlarsa (zaten `FirebaseMessagingService`'in kendi `catch`'i var) diğer token'ları etkilememeli.
+
+**Trade-offs:** FK'siz `userId` tasarımı, uygulama/istemci tarafında `userId` çakışmasını/geçerliliğini garanti etmiyor (bugünkü `notificationToken` akışının da zaten kabul ettiği risk — bu ADR o riski büyütmüyor, sadece var olan deseni bir adım öteye taşıyor). Abonelik yönetimi (opt-in/opt-out UI) bu ADR'nin kapsamı dışında — sadece backend hedefleme mekanizmasını tanımlıyor, hangi ekran/akışla kullanıcının abone olacağı ayrı bir ürün kararı.
+
+**Consequences (uygulanırsa):** Yeni Flyway migration'ı (`park_subscription` tablosu), yeni `ParkSubscription` entity + `ParkSubscriptionDao`, yeni `ParkSubscriptionController` (iki endpoint, `.permitAll()`), `OccupancySocketNotifier`'da iki metodun log-only gövdesi gerçek gönderimle değiştirilir + `@Async` task executor bağımlılığı eklenir. `ARCHITECTURE_GAP_ANALYSIS.md` madde 18 (ve madde 6'nın notifyOccupancyFilled notu) bu ADR'ye referans verecek şekilde güncellenir.
+
+**Rejected Alternatives:** Aboneliği gerçek `User` FK'sine bağlamak (Seçenek 2) — anonim push-token kullanıcılarını dışlardı. Ephemeral/WS-session-bazlı hedefleme (Seçenek 3) — push'un WS'den bağımsız olma amacını ortadan kaldırırdı.
+
+---
+
 ## Kaynaklar (Section 8 doğrulaması)
 
 - Kafka idempotent producer gereksinimleri (`acks=all`, `retries>0`, `max.in.flight.requests.per.connection≤5`): [Confluent — Optimizing for Durability](https://docs.confluent.io/cloud/current/client-apps/optimizing/durability.md), [Conduktor — Idempotent Producers](https://docs.conduktor.io/learn/advanced/producers/idempotent-producers)
