@@ -288,12 +288,13 @@ yetersizliğiyle gerekçelenen bir eskalasyon sırası izle:
 0. **Koşullu upsert (zaten Aşama 7'nin kapsamında):** `(epoch,seq)` koşullu
    upsert, değişmeyen periyodik snapshot'larda 0 satır güncelleyerek gereksiz
    DB yazımını zaten engelliyor — ayrı bir iş kalemi değil.
-1. **Ölçüm (GAP #19):** `http_server_requests_seconds` metriği (istek
-   sayısı + p95) Micrometer/Actuator/Prometheus üzerinden ZATEN toplanıyor
-   (`application.yml:363-384`) — sadece Grafana'da görünür hale getirilmeli.
-   DB sorgu sayısı için Hibernate `generate_statistics=true` +
-   `HibernateMetrics` binder eklenmeli (küçük, ~10 satır config). Üretim
-   kararları (Redis dahil) bundan sonra bu verilerle verilecek.
+1. **Ölçüm (GAP #19) — Çözüldü (2026-12-03, selfpark-backend PR #12 + fix
+   PR #13):** `http_server_requests_seconds` metriği Grafana'da görünür
+   hale getirildi; Hibernate `generate_statistics=true` + `hibernate-micrometer`
+   bağımlılığı (PR #12'de eksikti, PR #13'te düzeltildi) ile DB sorgu sayısı
+   (`hibernate_statements_total`) artık Prometheus'ta. Üretim kararları
+   (Redis dahil) bu verilerle verilecek — sonraki adımlar (2-5) hâlâ
+   "kanıtlanmamış ihtiyaç" gerekçesiyle ertelenmiş durumda.
 2. **`/summary` endpoint'i (altyapısız):** `GET
    /api/v1/parkOccupancy/{parkInfoId}/summary` — sadece `available_count,
    capacity, updated_at` döner; tam `slots` listesi mevcut detay
