@@ -718,6 +718,11 @@ Mevcut altyapı taraması:
 
 ## ADR-016: Redis Snapshot Cache — `parkOccupancy` okumalarını DB yükünden ayırma (GAP #24) (tasarım, henüz uygulanmadı, kod değişikliği yok)
 
+**Onay durumu (2026-12-04):** 2026-12-04 doğrulama turunda eksik bulunan 3 madde
+(aggregate version, Lua ile atomik version-kontrolü + HSET + PUBLISH, istemci
+version-boşluğu tespiti) kullanıcı onayıyla aşağıya eklendi — ADR artık
+**onaylı tasarım**, uygulamaya (kod) henüz geçilmedi.
+
 **Context:** Redis'in ADR-014/GAP #14'teki rolü (Pub/Sub — WS fan-out, veri saklamaz) ile bu ADR'nin rolü (key-value — snapshot cache) birbirinden farklı: biri "push" (broadcast fan-out), bu "pull" (REST + WS subscribe-time snapshot okuması). `ParkOccupancyManager.getOccupancy()` her çağrıda doğrudan Postgres'i okuyor (`ARCHITECTURE_GAP_ANALYSIS.md` madde 24); amaç, istemci/poll sıklığı büyüdüğünde bu okumaları DB'den ayırmak. Kafka → consumer (sahiplik + `(epoch,seq)` koşullu upsert, Postgres commit) → AFTER_COMMIT akışı zaten var (Aşama 7); bu ADR sadece AFTER_COMMIT'in sonuna bir Redis adımı ekliyor. Postgres doğruluk kaynağı kalır, Redis türetilmiş/fail-open bir katmandır.
 
 **Options:** (1) Cache-aside + event-driven invalidation (evict), (2) Event-driven refresh (write-through'a benzer ama tek bir listener'da, evict değil, DB'den okuyup Redis'e yazma), (3) Write-through (her yazım yolu kendi Redis yazımını yapar), (4) Sadece TTL.
@@ -725,13 +730,30 @@ Mevcut altyapı taraması:
 **Decision:** Seçenek 2. Seçenek 1 (evict) reddedildi — yoğun bir parkta saniyede birden fazla slot değişimi varsa, her değişiklikte sadece silmek, bir sonraki okumanın (muhtemelen aynı anda birden fazla istemciden) DB'ye aynı anda düşmesine (cache stampede) yol açar; event-driven refresh aynı tetikleyiciyi kullanıp DB'den BİR KEZ okuyup Redis'e yazdığı için bu riski taşımaz. Seçenek 3 (write-through) reddedildi — A9'da doğrulanan 7 yazım yolunun (aşağıda) her birine ayrı ayrı Redis yazımı dağıtılırdı, event-driven refresh ise tek bir merkezi listener'da kalır. Seçenek 4 (sadece TTL) reddedildi — gereksiz yere büyük bir staleness penceresi kabul ederdi, event zaten var.
 
 **Mekanizma:**
-- Key: `snapshot:park:{parkInfoId}` → `ParkOccupancyDTO` JSON'u (`WsFanoutPublisher`'ın kullandığı aynı Jackson `ObjectMapper`'la).
-- `ParkOccupancyManager.getOccupancy()` cache-aside sarmalayıcı: Redis'te varsa oradan dön, yoksa (miss veya Redis erişilemez — A6 ile aynı fail-open disiplini) DB'den oku ve dönerken Redis'e yazmayı DENE (yazım başarısız olursa sadece log+metrik, isteği patlatma).
-- Yeni `ParkOccupancySnapshotCacheRefresher` (`@EventListener`/`@TransactionalEventListener(AFTER_COMMIT)`, `OccupancySocketNotifier` ile AYNI noktada tetiklenir, ayrı bean): `SlotOccupancyChangedEvent` geldiğinde `getOccupancy(parkInfoId)`'i DB'den YENİDEN hesaplar (mevcut `ParkOccupancyManager.buildDto` yolunu kullanır) ve Redis'e `SET snapshot:park:{id} <json>` yazar. Aynı listener yeni `ParkInfoChangedEvent`'i de dinler (bkz. A9).
+- Key: `snapshot:park:{parkInfoId}` → bir Redis **Hash** (`payload` alanı: `ParkOccupancyDTO` JSON'u, `WsFanoutPublisher`'ın kullandığı aynı Jackson `ObjectMapper`'la; `version` alanı: aşağıdaki aggregate version).
+- `ParkOccupancyManager.getOccupancy()` cache-aside sarmalayıcı: Redis'te varsa `HGET ... payload`'dan oku, yoksa (miss veya Redis erişilemez — A6 ile aynı fail-open disiplini) DB'den oku ve dönerken Redis'e yazmayı DENE (yazım başarısız olursa sadece log+metrik, isteği patlatma).
+- Yeni `ParkOccupancySnapshotCacheRefresher` (`@EventListener`/`@TransactionalEventListener(AFTER_COMMIT)`, `OccupancySocketNotifier` ile AYNI noktada tetiklenir, ayrı bean): `SlotOccupancyChangedEvent` geldiğinde `getOccupancy(parkInfoId)`'i DB'den YENİDEN hesaplar (mevcut `ParkOccupancyManager.buildDto` yolunu kullanır) ve aşağıdaki Lua script'iyle atomik olarak yazar. Aynı listener yeni `ParkInfoChangedEvent`'i de dinler (bkz. A9).
 - TTL: 10 saniye (sadece güvenlik ağı — refresh event'i kaçırılırsa veya Redis/uygulama arada yeniden başlarsa en fazla 10s bayat veri).
 - `ParkOccupancyController` ve `ParkOccupancySubscriptionSnapshotListener`'da HİÇBİR değişiklik gerekmiyor — ikisi de zaten sadece `getOccupancy()` üzerinden gidiyor (A8'de doğrulandı).
 
-**Aggregate version/ETag (A3/A8):** `ParkOccupancyDTO.updatedAt` ZATEN var (`ParkOccupancyManager.buildDto`, tüm slotların `detectedAt`'ından max alınarak hesaplanıyor — A8'de doğrulandı, yeni alan gerekmiyor). HTTP `ETag`/`Cache-Control` bu alandan türetilebilir (örn. `updatedAt.toEpochSecond()`'un hash'i); ayrıca monotonik bir sayaç EKLEMEYE bu turda gerek yok — `updatedAt` zaten slot-bazlı `(epoch,seq)`'in bir türevi, aggregate bir versiyon kadar kesin olmasa da bugünkü ihtiyacı (ETag/cache-control) karşılıyor. Mobil istemci sözleşmesi (A5) ileri bir iş kalemi; bu turda sadece REST/WS-snapshot okuma yolu kapsamda, delta mesajlarına ayrı bir version alanı eklenmiyor.
+**Aggregate version (A3):** `ParkOccupancyDTO`'ya kalıcı/DB'de saklanan bir alan EKLENMİYOR (migration gerektirmez) — version sadece Redis'teki cache girdisinin kendi alanı, `System.currentTimeMillis()` (refresh anının duvar saati, milisaniye). Amaç DB'de bir doğruluk kaynağı olmak değil, SADECE Redis yazımını "en son kazanır" yarışına karşı korumak (bkz. A4). **Kısıt (bilerek kabul edildi):** duvar saati tek bir instance içinde monotonik ama birden fazla backend instance'ı arasında saat kayması (clock skew) varsa teorik olarak bozulabilir — bu cache zaten fail-open/best-effort olduğu için (Postgres doğruluk kaynağı kalıyor) bu risk kabul edilebilir; kesin bir garanti gerekseydi `park_slot_state`'in `(epoch,seq)` çiftinden türetilen bir aggregate sayaç gerekirdi, bu ADR'nin kapsamına girecek karmaşıklığı (tüm slotların epoch/seq'ini tek bir karşılaştırılabilir sayıya indirgeme) bu turda haklı bulmuyoruz.
+
+**HTTP ETag (A8):** `ParkOccupancyDTO.updatedAt` ZATEN var (`ParkOccupancyManager.buildDto`, tüm slotların `detectedAt`'ından max alınarak hesaplanıyor — A8'de doğrulandı, yeni alan gerekmiyor); HTTP `ETag`/`Cache-Control` bu alandan türetilir (örn. `updatedAt.toEpochSecond()`'un hash'i) — yukarıdaki cache-içi `version` alanıyla KARIŞTIRILMAMALI, ikisi farklı amaçlara hizmet eder (ETag → HTTP katmanı, version → Redis yazım yarışı koruması).
+
+**Lua ile atomik version-kontrolü + HSET + PUBLISH (A4):** Refresh listener düz `SET`/`HSET` yerine şu script'i `EVAL` eder (KEYS[1]=cache key, KEYS[2]=değişiklik kanalı `snapshot:park:{id}:changed`, ARGV[1]=yeni version, ARGV[2]=JSON payload):
+```lua
+local currentVersion = tonumber(redis.call('HGET', KEYS[1], 'version') or '0')
+local newVersion = tonumber(ARGV[1])
+if newVersion > currentVersion then
+  redis.call('HSET', KEYS[1], 'version', newVersion, 'payload', ARGV[2])
+  redis.call('PUBLISH', KEYS[2], ARGV[2])
+  return 1
+end
+return 0
+```
+Bu, `HGET`+karşılaştırma+`HSET`+`PUBLISH`'i TEK bir atomik Redis komutuna indirir — iki `AFTER_COMMIT` tetiklemesi (örn. aynı parkın farklı slotları için eşzamanlı commit'ler) yarış durumuna düşüp ESKİ bir sonucun YENİ bir sonucun üzerine yazmasını engeller. `snapshot:park:{id}:changed` kanalı bugün hiçbir subscriber'ı yok (ADR-014'ün WS fan-out kanalından BAĞIMSIZ, ayrı bir kanal) — ileride cache'e doğrudan abone olmak isteyen bir iç bileşen için hazır bırakılıyor, bu ADR'nin bugünkü kapsamında zorunlu bir tüketici yok.
+
+**İstemci version-boşluğu tespiti (A5):** Bugünkü WS mesajları (ADR-014) zaten TAM bir `ParkOccupancyDTO` taşıyor (delta değil) — bu yüzden "boşluk" istemci için VERİ KAYBI anlamına gelmez, her mesaj kendi başına yeterli/doğru bir anlık görüntüdür. İstemci sözleşmesi: (1) son uygulanan `version`'ı yerel olarak sakla; (2) gelen mesajın `version`'ı ≤ son uygulanana ise mesajı YOK SAY (eski/sıra dışı — Lua script zaten cache'in kendisini bu durumdan koruyor, ama WS fallback yayınında - A6 - farklı instance'lara düşen mesajlar sırayla gelmeyebilir, istemci kendi tarafında da bu kontrolü tekrarlamalı); (3) version'ı büyük bir SIÇRAMAYLA ilerlese de (ara mesajlar kaçmış olsa da) MEVCUT mesaj zaten tam bir anlık görüntü olduğu için yeniden senkronizasyon gerekmez; (4) istemci yalnızca WEBSOCKET BAĞLANTISI KOPUP YENİDEN KURULDUĞUNDA (reconnect/resubscribe) önce `GET /parkOccupancy/{id}` ile REST'ten taze bir anlık görüntü çeker, WS'i sadece o andan sonraki CANLI kuyruğun bir optimizasyonu olarak görür — WS asla tek doğruluk kaynağı sayılmaz.
 
 **Redis kesintisi (A6 ile aynı disiplin):** Cache miss/Redis erişilemez → DB'den oku, isteği HİÇBİR ZAMAN patlatma (fail-open okuma). Redis'e yazım başarısız olursa (refresh listener'da) sadece log+metrik — SlotOccupancyChangedEvent'in kendisi (WS fan-out, A6'da zaten düzeltildi) bundan etkilenmez, iki mekanizma birbirinden bağımsız hata izolasyonuna sahip. Redis geri geldiğinde cache "ilk okumada ısınır" (lazy, toplu bir warm-up işi YOK) — bir sonraki `getOccupancy()` çağrısı miss alır, DB'den okur, Redis'e yazar.
 
@@ -749,7 +771,7 @@ Mevcut altyapı taraması:
 
 **Trade-offs:** Redis kalıcı değil — kısa kesintide fail-open (DB'ye düşer), doğruluk kaybı yok, sadece performans. `ParkInfoController.add`/`updateParkInfo`'ya yeni event-publish hook'u eklenmesi gerekiyor, unutulursa TTL (10s) en fazla 10s bayat veri verir (sessiz veri kaybı değil, sınırlı staleness).
 
-**Consequences:** Yeni bağımlılık yok (Redis zaten ADR-014/PR #23 ile geliyor, aynı instance paylaşılıyor). Yeni kod: 1 cache-aside sarmalayıcı (`getOccupancy()` içinde), 1 refresh listener (`ParkOccupancySnapshotCacheRefresher`), 1 yeni event (`ParkInfoChangedEvent`), `ParkInfoController.add`/`updateParkInfo`'ya event-publish çağrısı, `ParkInfoManager.update(ParkInfo)` + çağıran dead-code `put()` metodunun silinmesi.
+**Consequences:** Yeni bağımlılık yok (Redis zaten ADR-014/PR #23 ile geliyor, aynı instance paylaşılıyor; Lua script için `RedisTemplate.execute(RedisScript, ...)` - Spring Data Redis'in zaten sağladığı bir mekanizma, ek kütüphane gerekmez). Yeni kod: 1 cache-aside sarmalayıcı (`getOccupancy()` içinde), 1 refresh listener (`ParkOccupancySnapshotCacheRefresher`, Lua script'i `DefaultRedisScript` olarak yükler), 1 yeni event (`ParkInfoChangedEvent`), `ParkInfoController.add`/`updateParkInfo`'ya event-publish çağrısı, `ParkInfoManager.update(ParkInfo)` + çağıran dead-code `put()` metodunun silinmesi. İstemci tarafı (A5): mobil/web istemcinin version-boşluğu kontrolü ve reconnect-sonrası REST resync'i — bu backend ADR'sinin kapsamı dışında, ayrı bir istemci iş kalemi olarak izlenmeli.
 
 **Rejected Alternatives:** Cache-aside + evict (Seçenek 1, cache stampede riski). Write-through (Seçenek 3, 7 yazım yoluna dağılmış coupling). Sadece-TTL (Seçenek 4, gereksiz staleness). Redis Streams bu ADR'nin okuma-yolu kapsamı için (Kafka ile tekrarlayan iş).
 
