@@ -716,12 +716,30 @@ Mevcut altyapı taraması:
 
 ---
 
-## ADR-016: Redis Snapshot Cache — `parkOccupancy` okumalarını DB yükünden ayırma (GAP #24) (tasarım, henüz uygulanmadı, kod değişikliği yok)
+## ADR-016: Redis Snapshot Cache — `parkOccupancy` okumalarını DB yükünden ayırma (GAP #24) (onaylı tasarım, PR #32'de uygulandı, henüz merge edilmedi)
 
 **Onay durumu (2026-12-04):** 2026-12-04 doğrulama turunda eksik bulunan 3 madde
 (aggregate version, Lua ile atomik version-kontrolü + HSET + PUBLISH, istemci
 version-boşluğu tespiti) kullanıcı onayıyla aşağıya eklendi — ADR artık
 **onaylı tasarım**, uygulamaya (kod) henüz geçilmedi.
+
+> **Durum notu (2026-12-08):** Uygulama `selfpark-backend` PR #32'de **açık/henüz
+> merge edilmedi** olarak sürüyor — cache-aside okuma, tek Lua script
+> (version+HSET+PEXPIRE+PUBLISH), AFTER_COMMIT'te tek birleşik listener,
+> single-flight okuma ve 5 dakikalık TTL koda geçmiş durumda. **"Madde 1"
+> (aggregate version'ın wall-clock yerine park başına monotonik bir DB sayacına
+> taşınması) de TAMAMLANDI** — aşağıdaki "Aggregate version (A3)" bölümündeki
+> eski wall-clock tasarımı artık geçerli değil, bölümün altındaki "Revize
+> (2026-12-08)" notuna bakın. PR #32'ye ayrıca code review'da (medium) bulunan
+> 2 düzeltme eklendi: (1) `ParkOccupancyManager.loadSingleFlight`'taki
+> self-invocation ("this." çağrısı) Spring AOP proxy'sini bypass ettiği için
+> `@Transactional(isolation = REPEATABLE_READ)`'i sessizce atlıyordu — `@Lazy`
+> self-injection (`self` alanı) ile düzeltildi; (2) `upsertSlotLayout` hiçbir
+> entry yazılmasa da (tümü sahiplik nedeniyle reddedilse/layout boşsa)
+> `occupancy_version`'ı artırıp event yayınlıyordu — `anyWritten` kapısı
+> eklendi. Her iki düzeltme de "önce kaldırıp testin gerçekten kırıldığını
+> kanıtla, sonra geri ekle" yöntemiyle doğrulandı. Bu notlar PR #32 merge
+> edilince gözden geçirilecek.
 
 **Context:** Redis'in ADR-014/GAP #14'teki rolü (Pub/Sub — WS fan-out, veri saklamaz) ile bu ADR'nin rolü (key-value — snapshot cache) birbirinden farklı: biri "push" (broadcast fan-out), bu "pull" (REST + WS subscribe-time snapshot okuması). `ParkOccupancyManager.getOccupancy()` her çağrıda doğrudan Postgres'i okuyor (`ARCHITECTURE_GAP_ANALYSIS.md` madde 24); amaç, istemci/poll sıklığı büyüdüğünde bu okumaları DB'den ayırmak. Kafka → consumer (sahiplik + `(epoch,seq)` koşullu upsert, Postgres commit) → AFTER_COMMIT akışı zaten var (Aşama 7); bu ADR sadece AFTER_COMMIT'in sonuna bir Redis adımı ekliyor. Postgres doğruluk kaynağı kalır, Redis türetilmiş/fail-open bir katmandır.
 
@@ -737,6 +755,31 @@ version-boşluğu tespiti) kullanıcı onayıyla aşağıya eklendi — ADR art�
 - `ParkOccupancyController` ve `ParkOccupancySubscriptionSnapshotListener`'da HİÇBİR değişiklik gerekmiyor — ikisi de zaten sadece `getOccupancy()` üzerinden gidiyor (A8'de doğrulandı).
 
 **Aggregate version (A3):** `ParkOccupancyDTO`'ya kalıcı/DB'de saklanan bir alan EKLENMİYOR (migration gerektirmez) — version sadece Redis'teki cache girdisinin kendi alanı, `System.currentTimeMillis()` (refresh anının duvar saati, milisaniye). Amaç DB'de bir doğruluk kaynağı olmak değil, SADECE Redis yazımını "en son kazanır" yarışına karşı korumak (bkz. A4). **Kısıt (bilerek kabul edildi):** duvar saati tek bir instance içinde monotonik ama birden fazla backend instance'ı arasında saat kayması (clock skew) varsa teorik olarak bozulabilir — bu cache zaten fail-open/best-effort olduğu için (Postgres doğruluk kaynağı kalıyor) bu risk kabul edilebilir; kesin bir garanti gerekseydi `park_slot_state`'in `(epoch,seq)` çiftinden türetilen bir aggregate sayaç gerekirdi, bu ADR'nin kapsamına girecek karmaşıklığı (tüm slotların epoch/seq'ini tek bir karşılaştırılabilir sayıya indirgeme) bu turda haklı bulmuyoruz.
+
+> **Revize (2026-12-08):** Yukarıdaki wall-clock tasarımı ve "bilerek kabul
+> edilen" clock-skew kısıtı PR #32'de TERK EDİLDİ. `ParkOccupancyDTO.version`
+> artık `park_info.occupancy_version` adında, park başına monotonik bir DB
+> sayacı (migration `V025`, `BIGINT NOT NULL DEFAULT 0`) — her gerçek kabul/
+> değişiklikte (`processDetection`/`applySlotChange`/`upsertSlotLayout`/
+> `recomputeAndPublishOccupancy` kabul dalları, `ParkInfoController.add`/
+> `updateParkInfo`) native bir `UPDATE ... SET occupancy_version =
+> occupancy_version + 1` ile atomik olarak artırılır. Okuma tarafı da
+> (`ParkInfoDao.findOccupancyVersion`) native/scalar bir `SELECT` —
+> Hibernate'in asla kapatılamayan 1. seviye (Session) cache'ini KASITLI olarak
+> bypass eder; sebep: OSIV açıkken (bu projenin varsayılanı, `application.yml`'da
+> açıkça kapatılmamış) `OccupancySocketNotifier`'ın AFTER_COMMIT dinleyicisi
+> isteğin Session'ını paylaşabilir, bu durumda bellekteki `ParkInfo` entity'si
+> artırımdan ÖNCEKİ bayat `occupancy_version` değerini taşıyabilirdi.
+> `loadOccupancyFromDatabase` ayrıca `@Transactional(isolation = REPEATABLE_READ)`
+> taşıyor — capacity/version/slot okumaları (3 ayrı sorgu) aynı DB anlık
+> görüntüsüne bağlanır; bunun gerekçesi, iki ayrı okumanın "muhtemelen bir
+> sonraki doğru yazımla kendini düzeltir" varsayımının güvenilir olmaması
+> (yanlış/yanlış-zamanlı bir (version, içerik) çiftinin, doğru veri aynı/daha
+> düşük bir version'la gelirse Lua guard'ı tarafından KALICI olarak reddedilebilmesi).
+> Bu değişiklik gerçek Postgres+Redis'e karşı iki yeni entegrasyon testiyle
+> (persistence-context eşleşmesi, REPEATABLE_READ'in eşzamanlı bir yazımı
+> görmediğinin kanıtı — izolasyon kaldırılınca testlerin GERÇEKTEN kırıldığı
+> doğrulanarak) kanıtlandı.
 
 **HTTP ETag (A8):** `ParkOccupancyDTO.updatedAt` ZATEN var (`ParkOccupancyManager.buildDto`, tüm slotların `detectedAt`'ından max alınarak hesaplanıyor — A8'de doğrulandı, yeni alan gerekmiyor); HTTP `ETag`/`Cache-Control` bu alandan türetilir (örn. `updatedAt.toEpochSecond()`'un hash'i) — yukarıdaki cache-içi `version` alanıyla KARIŞTIRILMAMALI, ikisi farklı amaçlara hizmet eder (ETag → HTTP katmanı, version → Redis yazım yarışı koruması).
 
