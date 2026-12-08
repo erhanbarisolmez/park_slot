@@ -34,6 +34,8 @@ BU listedir).
 | 12 | PR-L | Backend rollback runbook + zamanlanmış Postgres backup + Redis eviction policy | Yok | **Açık** |
 | 13 | PR-M | GAP#25 füzyon→occupancy bağlantısı | Soru 2 CEVAPLANDI (aşağıda) — ürün kararı: evet, bağlanmalı | **Açık (uygulama bekliyor, karar netleşti)** |
 | 14 | PR-N | KVKK plaka verisi saklama/silme politikası — Claude'un rolü: **teknik envantar üretmek** (hangi tablo/kolonda plaka/kullanıcı verisi saklanıyor, ne kadar süreyle, kim okuyabiliyor); **politika kararı hukuk/ürün sahipliğinde**, Claude karar vermez | Soru 4 CEVAPLANDI (aşağıda) | **Açık (teknik envanter dokümanı yazılmadı)** |
+| 15 | — | **(YENİ, 2026-12-08) C1:** `CameraDetectionMqttHandler`/`CameraSlotChangedMqttHandler` Kafka'ya async publish ediyor ama `CompletableFuture`'ı beklemiyor — MQTT ack, Kafka send-success'e bağlı değil → publish başarısız olursa mesaj sessizce kaybolabiliyor. Öneri: PR-C (DLQ ack-önce/publish-sonra race) ile birleştirilip tek PR'da çözülmeli. | PR-C ile aynı hata sınıfı, aynı PR'da ele alınmalı | **Açık — henüz PR'a atanmadı, öncelik sırasına kullanıcı tarafından eklenmedi** |
+| 16 | — | **(YENİ, 2026-12-08) C2:** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük BACKWARD varsayılanına bağımlı. | Yok | **Açık — küçük, öncelik sırasına eklenmedi** |
 
 ### PR-B zamanlaması — ÇÖZÜLMEMİŞ ÇELİŞKİ (bir dahaki oturumda kullanıcıya sorulmalı)
 
@@ -75,6 +77,7 @@ bekleyelim?"
 - A6 (Redis kesintisinde fail-open) gerçek Testcontainers Redis durdurmayla test edilmiş (`WsFanoutRedisOutageIntegrationTest`), mock değil.
 - **ADR-016'nın "madde 1" eksiği (version'ın wall-clock'tan DB sayacına taşınması)** — selfpark-backend PR #32 ile TAMAMLANDI/merge edildi, canlıya deploy edildi (2026-12-08). ADR dokümanı (park_slot PR #2) ve bu dosya (PR-D satırı) senkronlandı.
 - ADR-013/ADR-015/GAP#14 satırlarının "henüz uygulanmadı" diyen bayat başlıkları — bu PR'da düzeltildi (bkz. bölüm 4).
+- **`CURRENT_STATE.md`'nin tam yeniden doğrulaması (2026-12-08):** 5 paralel taramayla her bölüm güncel koda karşı kontrol edildi; §2 (uçtan uca akış), §4 (SQLite/outbox — TAMAMEN YANLIŞ çıktı), §6 (anomaly_detection bağlantısı), §7 (MQTT altyapısı, 2 satır), §10 (FREE↔OCCUPIED bildirimi — TAMAMEN YANLIŞ çıktı), §11 (veri sahipliği) güncellendi; orijinal metin silinmedi, altına tarihli "Güncelleme" blokları eklendi. Tam konsolide özet: `selfpark-backend-v0-main/docs/STATUS_REPORT_2026-12-08.md`.
 
 ---
 
