@@ -55,8 +55,12 @@ yeniden adlandırmak ayrı, riskli bir iş olurdu) — sadece BUNDAN SONRAKİ ye
 metriklerin de aynı `{konu}_{durum}_total` deseniyle, eklenebilecekse ilgili
 alt-sistemi ayırt eden bir etiketle (`camera_code`, `topic` gibi, zaten yapılan
 pattern) yazılmasını öneriyor. A6/ADR-016'daki yeni metrikler
-(`ws_fanout_redis_publish_failed_total`, `snapshot_cache_hit_total` vb.) bu
-deseni izliyor.
+(`snapshot_cache_hit_total`, `snapshot_cache_miss_total`,
+`snapshot_cache_write_failed_total` vb.) bu deseni izliyor. (2026-12-08 düzeltmesi:
+önceki örnek `ws_fanout_redis_publish_failed_total` kodda yok — ADR-016'nın
+birleşik tek-listener/tek-Lua-script tasarımı cache yazımı ve WS yayınını AYNI
+Redis çağrısından geçirdiği için ayrı bir `ws_fanout_*` sayacı hiç oluşturulmadı,
+ikisi de ortak `snapshot_cache_write_failed_total`'a düşüyor.)
 
 ## 4. Event metadata zarfı (CloudEvents'e kısmi hazırlık)
 
