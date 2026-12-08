@@ -516,7 +516,13 @@ değiştirmediği için gereksiz; reddedildi (bkz. "Edge'in Rolü").
 
 ---
 
-## ADR-013: GAP #11 — Kamera Doluluk Sinyalini `anomaly_detection`'a Bağlama (tasarım, henüz uygulanmadı, kod değişikliği yok)
+## ADR-013: GAP #11 — Kamera Doluluk Sinyalini `anomaly_detection`'a Bağlama (Çözüldü — 2026-12-01, selfpark-backend PR #10)
+
+> **Status update (2026-12-08 doküman hijyeni turu): Uygulandı ve kapatıldı.**
+> `ARCHITECTURE_GAP_ANALYSIS.md` madde 11 PR #10 ile çözüldü olarak kayıtlı
+> (2026-12-01); bu ADR'nin başlığı/altındaki metin o tarihten sonra
+> güncellenmemiş kalmıştı — sadece başlık düzeltildi, Context/Decision
+> metni aşağıda tarihsel kayıt olarak bırakıldı.
 
 **Context:** Edge (`park_slot`), `PredictionLog` (`src/park_slot/services/prediction_log.py`)
 üzerinden zaten üç proxy operasyonel sinyal hesaplıyor:
@@ -626,7 +632,16 @@ faydası yok, sadece ek risk.
 
 ---
 
-## ADR-014: Çoklu-Instance Hazırlığı — Kafka RF≥2 + WS Fan-out + MQTT Tek-Aktif-Bridge (GAP #8/#14/#15) (tasarım, henüz uygulanmadı, kod değişikliği yok)
+## ADR-014: Çoklu-Instance Hazırlığı — Kafka RF≥2 + WS Fan-out + MQTT Tek-Aktif-Bridge (GAP #8/#14/#15) (karma durum — bkz. altındaki durum notu)
+
+> **Status update (2026-12-08 doküman hijyeni turu): üç alt-kararın durumu
+> BAĞIMSIZ, tek bir başlık altında toplandığı için daha önce hepsi "henüz
+> uygulanmadı" gösterilmişti.** Alt-karar 1 (GAP #8, Kafka RF≥2): kod
+> `feature/adr014-gap8-kafka-rf3` dalında yazıldı, PR #22 **açık/merge
+> edilmedi** — hâlâ açık. Alt-karar 2 (GAP #14, Redis Pub/Sub relay): PR
+> #23 ile **2026-12-04'te merge edildi — ÇÖZÜLDÜ**, aşağıdaki "Alt-karar 2"
+> bölümünde ayrıca işaretlendi. Alt-karar 3 (GAP #15, MQTT tek-aktif-bridge):
+> hiç kod yazılmadı — hâlâ açık (tasarım aşağıda duruyor).
 
 **Backend-only** (selfpark-backend) — park_slot/edge'de hiçbir değişiklik gerekmiyor; edge zaten MQTT'ye tek bir yayıncı olarak konuşuyor, bu ADR'nin üç alt-kararı da MQTT broker'ın ARKASINDAKİ (backend) tarafı ilgilendiriyor.
 
@@ -652,6 +667,8 @@ Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sor
 **Consequences (uygulanırsa):** `docker-compose.yaml`'a `kafka-broker-2`/`kafka-broker-3`, `KAFKA_CONTROLLER_QUORUM_VOTERS` güncellemesi, `KAFKA_DEFAULT_REPLICATION_FACTOR` env'i 3'e, var olan topic'ler için reassignment runbook'u.
 
 ### Alt-karar 2 — GAP #14: WS fan-out → Redis Pub/Sub relay
+
+**Durum: Çözüldü (selfpark-backend PR #23, 2026-12-04 merge).**
 
 **Decision:** Redis Pub/Sub relay (kullanıcı onayı, 2026-12-03) — ADR-007'nin zaten öngördüğü tetikleyici an: "ADR-006 tamamlanıp gerçek bir yatay ölçekleme ihtiyacı ortaya çıktığında Redis Pub/Sub eklenir." Ayrı bir Kafka fan-out topic'i alternatifi reddedildi — her instance'ın TÜM delta'ları tüketmek zorunda kalması (gereksiz yük tekrarı) ve ADR-007'nin zaten kaydedilmiş kararını görmezden gelmesi nedeniyle.
 
@@ -679,7 +696,13 @@ Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sor
 
 ---
 
-## ADR-015: GAP #18 — `notifyInterestedUsers`/`notifyOccupancyFilled` Hedefleme (Park Subscription Modeli) (tasarım, henüz uygulanmadı, kod değişikliği yok)
+## ADR-015: GAP #18 — `notifyInterestedUsers`/`notifyOccupancyFilled` Hedefleme (Park Subscription Modeli) (Çözüldü — 2026-12-03, selfpark-backend PR #14+#15)
+
+> **Status update (2026-12-08 doküman hijyeni turu): Uygulandı ve kapatıldı.**
+> `ARCHITECTURE_GAP_ANALYSIS.md` madde 18 PR #14+#15 ile çözüldü, deploy
+> sonrası sağlık kontrolüyle doğrulanmış olarak kayıtlı (2026-12-03); bu
+> ADR'nin başlığı o tarihten sonra güncellenmemiş kalmıştı — Context/Decision
+> metni aşağıda tarihsel kayıt olarak bırakıldı.
 
 **Not (konum düzeltmesi):** `ARCHITECTURE_GAP_ANALYSIS.md` madde 18'in kod referansı (`ParkOccupancyManager.java:267-270`) stale — GAP #16/17 PR'ında (PR #11) bu iki hook `ParkOccupancyManager`'dan `OccupancySocketNotifier.java:55-69`'a taşındı, gap satırı güncellenmemiş kalmıştı.
 
