@@ -28,7 +28,7 @@ BU listedir).
 | 6 | PR-G | Observability: ~7-8 eksik alert kuralı (DLQ, poison-pill, future-epoch, cache-stale, redis-down, kamera-tazeliği) | Yok, metriklerin çoğu zaten var | **Açık** |
 | 7 | PR-F | Audit kolonları (`updatedAt`/`updatedBy`) User/ParkInfo + manager-atama endpoint'i | Yok | **Açık** |
 | 8 | PR-E | Kafka/Redis/MQTT transport auth (SASL/TLS, requirepass, mTLS/ACL) | Dışarı açılmadan ÖNCE zorunlu | **Açık** |
-| 9 | PR-J | Kafka RF=1→3 (PR #22'yi runbook'u izleyerek merge et) | Ayrı bakım penceresi | **Açık** — kod zaten PR #22'de yazılı |
+| 9 | PR-J | Kafka RF=1→3 (PR #22'yi runbook'u izleyerek merge et) | Ayrı bakım penceresi | **TAMAMLANDI (2026-12-09)** — PR #22 merge edildi, runbook'un "Yol 1" adımlarıyla deploy edildi; deploy sırasında bulunan 2 ek sorun (port çakışması + `default.replication.factor`) PR #37'de düzeltildi. `kafka-topics --describe` RF=3/ISR=1,2,3 doğrulandı. |
 | 10 | PR-K | MQTT tek-aktif-bridge lease (GAP#15) | PR-J'den sonra, `replicas>1`'den önce zorunlu | **Açık** |
 | 11 | PR-I | GAP#23 ödeme/kilit idempotency-key + unique constraint | Yok | **Açık** |
 | 12 | PR-L | Backend rollback runbook + zamanlanmış Postgres backup + Redis eviction policy | Yok | **Açık** |
@@ -36,7 +36,7 @@ BU listedir).
 | 14 | PR-N | KVKK plaka verisi saklama/silme politikası — Claude'un rolü: **teknik envantar üretmek** (hangi tablo/kolonda plaka/kullanıcı verisi saklanıyor, ne kadar süreyle, kim okuyabiliyor); **politika kararı hukuk/ürün sahipliğinde**, Claude karar vermez | Soru 4 CEVAPLANDI (aşağıda) | **Açık (teknik envanter dokümanı yazılmadı)** |
 | 15 | — | **(YENİ, 2026-12-08) C1:** `CameraDetectionMqttHandler`/`CameraSlotChangedMqttHandler` Kafka'ya async publish ediyor ama `CompletableFuture`'ı beklemiyor — MQTT ack, Kafka send-success'e bağlı değil → publish başarısız olursa mesaj sessizce kaybolabiliyor. Öneri: PR-C (DLQ ack-önce/publish-sonra race) ile birleştirilip tek PR'da çözülmeli. | PR-C ile aynı hata sınıfı, aynı PR'da ele alınmalı | **Çözüldü ve canlıya deploy edildi (2026-12-09) — selfpark-backend PR #34 (`fix/c1-mqtt-ack-kafka-publish-confirm`), merge edildi + `docker compose up -d --build` ile deploy edildi, `/actuator/health` → `UP` doğrulandı. Manuel MQTT ack artık Kafka publish'in `CompletableFuture` sonucuna bağlı (16/16 yeni test geçti).** |
 | 16 | — | **(YENİ, 2026-12-08) C2:** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük BACKWARD varsayılanına bağımlı. | Yok | **Açık — küçük, öncelik sırasına eklenmedi. 2026-12-09'da kodla yeniden doğrulandı (tam repo taraması), hâlâ geçerli.** |
-| 17 | — | **(YENİ, 2026-12-09) C3:** backend dokümanları (`README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md`) topic'i `cameraDetection.v0` diye anıyor, gerçek kod/config `v1` kullanıyor. | Yok | **Açık — küçük, doc-only, davranış etkisi yok** |
+| 17 | — | **(YENİ, 2026-12-09) C3:** backend dokümanları (`README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md`) topic'i `cameraDetection.v0` diye anıyor, gerçek kod/config `v1` kullanıyor. | Yok | **Çözüldü (2026-12-09)** — selfpark-backend PR #38 ile düzeltildi (4 dosya, topic adı + DLQ adı + naming-convention tablosu), merge edildi. |
 
 ### PR-B zamanlaması — ÇÖZÜLDÜ (2026-12-09, kullanıcıya doğrudan soruldu)
 
@@ -91,7 +91,7 @@ cevaplandı: Kafka/Redis/geliştirme işi bitene kadar PR-B beklesin** —
 3. **ADR-010 vs ADR-016/PR#32** (eskalasyon sırası atlandı, eşik kanıtı yok) — **ÇÖZÜLDÜ**: kullanıcı geriye dönük kabul etti (bkz. bölüm 2, soru 3).
 4. NAMING_CONVENTIONS.md'nin örnek metriği (`ws_fanout_redis_publish_failed_total`) kodda yoktu — **düzeltildi** (bu PR).
 5. Görevin kendi varsayımı ("ANPR/KVKK muhtemelen non-issue") kodla çelişiyordu (gerçek plaka+kullanıcı verisi saklanıyor) — **sahiplik netleşti** (bkz. bölüm 2, soru 4), teknik envanter dokümanı (PR-N) hâlâ yazılmadı.
-6. **(YENİ, 2026-12-09) C3 — backend dokümanları `cameraDetection.v0` diyor, kod `v1` kullanıyor:** `README.md:185,240`, `ARCHITECTURE.md:39,535,600,602`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md:764,1498` hâlâ `v0` referanslı; gerçek kod/config (`application.yml:252`, `TopicKey.java`, `CameraDetectionEventConverter.java:25`, tüm testler) `v1` kullanıyor — **düzeltilmedi**, minor/doc-only, ayrı küçük bir PR'a bırakıldı.
+6. **(YENİ, 2026-12-09) C3 — backend dokümanları `cameraDetection.v0` diyor, kod `v1` kullanıyor:** `README.md:185,240`, `ARCHITECTURE.md:39,535,600,602`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md:764,1498` hâlâ `v0` referanslıydı; gerçek kod/config (`application.yml:252`, `TopicKey.java`, `CameraDetectionEventConverter.java:25`, tüm testler) `v1` kullanıyor — **düzeltildi (selfpark-backend PR #38, 2026-12-09, merge edildi)**.
 
 ---
 
