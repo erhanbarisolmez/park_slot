@@ -71,12 +71,24 @@ class MqttPublisher:
         self._client = None
         self._snapshot_provider: Optional[Callable[[], dict]] = None
         self._snapshot_epoch: Optional[int] = None
+        # OI-O / GAP #15-C7: mid -> on_ack eşlemesi. publish_slot_changed'in
+        # döndürdüğü MQTTMessageInfo.mid, broker PUBACK'i on_publish'te GERÇEKTEN
+        # geldiğinde ilgili outbox satırını (OutboxWorker'ın geçirdiği callback
+        # üzerinden) "gönderildi" işaretlemek için kullanılır - yerel client.publish()
+        # çağrısının başarıyla kuyruğa alınması (eski davranış) YETERLİ DEĞİL,
+        # broker'ın mesajı fiilen aldığını onaylaması gerekir.
+        self._pending_acks: dict[int, Callable[[], None]] = {}
 
         if not settings.enabled:
             logger.info("MQTT publisher devre dışı (mqtt.enabled=false).")
             return
 
         self._client = client if client is not None else self._connect()
+        if self._client is not None:
+            # _connect() içinde değil burada: test'lerin enjekte ettiği client
+            # (constructor'a client=... geçirilen) _connect()'i hiç çağırmıyor,
+            # on_connect için zaten izlenen desenle aynı (bkz. enable_startup_snapshot).
+            self._client.on_publish = self._on_publish
 
     def _connect(self):
         try:
@@ -138,6 +150,16 @@ class MqttPublisher:
     def _on_connect(self, client, userdata, connect_flags, reason_code, properties=None) -> None:
         if reason_code == 0:
             self._send_snapshot()
+
+    def _on_publish(self, client, userdata, mid, reason_code=None, properties=None) -> None:
+        """OI-O / GAP #15-C7: broker'ın bu mid için PUBACK'i (QoS 1) gönderdiği
+        an - paho'nun network thread'inde çalışır. publish_slot_changed'in
+        kaydettiği on_ack callback'i burada, GERÇEK teslim onayı geldiğinde
+        tetiklenir (publish() çağrısının yerel kuyruğa alınma anında DEĞİL)."""
+        with self._lock:
+            on_ack = self._pending_acks.pop(mid, None)
+        if on_ack is not None:
+            on_ack()
 
     def _send_snapshot(self) -> None:
         if self._snapshot_provider is None:
@@ -250,6 +272,7 @@ class MqttPublisher:
         version: int,
         confidence: Optional[float] = None,
         epoch: Optional[int] = None,
+        on_ack: Optional[Callable[[], None]] = None,
     ) -> bool:
         """ADR-001 delta kanalı - OutboxWorker'ın tek giriş noktası (normal
         akışın tamamı buradan geçer). publish_raw (tam snapshot) ile aynı
@@ -261,7 +284,13 @@ class MqttPublisher:
         (varsayılan None), eski çağrı yerleri/testler etkilenmez.
 
         confidence: GAP #20/ADR-012 (ön-koşul) - opsiyonel, verilmezse
-        payload'a hiç eklenmez (bkz. modül docstring'i)."""
+        payload'a hiç eklenmez (bkz. modül docstring'i).
+
+        on_ack: OI-O / GAP #15-C7 - verilirse, broker bu mesaj için PUBACK
+        gönderdiğinde (_on_publish, GERÇEK teslim onayı) çağrılır - dönüş
+        değeri True olsa da (yerel kuyruğa başarıyla alındı anlamına gelir)
+        on_ack o anda ÇAĞRILMAZ. mid bilinmiyorsa (sahte/eksik client, testler)
+        hemen çağrılır - eski senkron davranışla geriye uyumluluk için."""
         if self._client is None or not self._client.is_connected():
             return False
 
@@ -285,4 +314,12 @@ class MqttPublisher:
         except Exception as e:
             logger.error("MQTT slot-changed publish başarısız (topic=%s): %s", topic, e)
             return False
+
+        if on_ack is not None:
+            mid = getattr(info, "mid", None)
+            if mid is None:
+                on_ack()
+            else:
+                with self._lock:
+                    self._pending_acks[mid] = on_ack
         return True

@@ -33,9 +33,14 @@ class FakePublisher:
     bypass_dedup_received: ADR-008 düzeltmesi - snapshot_once'ın gerçekten
     bypass_dedup=True geçirdiğini doğrulamak için."""
 
-    def __init__(self, succeed: bool = True, fail_on_slot_id: int | None = None):
+    def __init__(self, succeed: bool = True, fail_on_slot_id: int | None = None, ack_immediately: bool = True):
         self.succeed = succeed
         self.fail_on_slot_id = fail_on_slot_id
+        # OI-O / GAP #15-C7: False verilirse, gerçek client'ta PUBACK hiç
+        # gelmemiş (örn. backend/process PUBACK'ten ÖNCE çökmüş) senaryosunu
+        # simüle eder - publish_slot_changed yine de True döner (lokal
+        # kuyruğa alındı) ama on_ack ÇAĞRILMAZ, satır sent_at IS NULL kalır.
+        self.ack_immediately = ack_immediately
         self.calls: list[dict] = []
         self.slot_changed_calls: list[tuple] = []
         self.epochs_received: list = []
@@ -54,13 +59,18 @@ class FakePublisher:
         return self.succeed
 
     def publish_slot_changed(
-        self, slot_id: int, prev_status, status: str, version: int, confidence=None, epoch=None
+        self, slot_id: int, prev_status, status: str, version: int, confidence=None, epoch=None, on_ack=None
     ) -> bool:
         self.slot_changed_calls.append((slot_id, prev_status, status, version))
         self.slot_confidence_received.append(confidence)
         self.epochs_received.append(epoch)
         if self.fail_on_slot_id is not None and slot_id == self.fail_on_slot_id:
             return False
+        if self.succeed and self.ack_immediately and on_ack is not None:
+            # OI-O / GAP #15-C7: gerçek client'ta on_ack broker PUBACK'inde (async)
+            # tetiklenir - bu sahte publisher'da senkron/anında tetikleyerek eski
+            # test davranışını (kuyruğa alınan=gönderildi) korur.
+            on_ack()
         return self.succeed
 
 
@@ -251,6 +261,49 @@ def test_flush_once_stops_at_first_failure_preserving_order(tmp_path):
     # slot 1 gönderildi ve işaretlendi, slot 2'de durdu, slot 3 hiç denenmedi.
     assert [c[0] for c in publisher.slot_changed_calls] == [1, 2]
     assert outbox.pending_count() == 2  # slot 2 ve slot 3 hâlâ bekliyor
+
+
+def test_flush_once_does_not_mark_sent_when_puback_never_arrives(tmp_path):
+    """OI-O / GAP #15-C7: edge process PUBACK gelmeden önce çökerse (burada
+    publisher kuyruğa alır ama on_ack hiç tetiklenmez), satır sent_at IS NULL
+    kalmalı - bir sonraki flush_once (restart sonrası ilk tick) aynı satırı
+    YENİDEN göndermeyi denemeli, sessizce kaybolmamalı."""
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    publisher = FakePublisher(succeed=True, ack_immediately=False)
+    worker = OutboxWorker(outbox, publisher)
+
+    result = worker.flush_once()
+    assert result is True
+    assert outbox.pending_count() == 1  # PUBACK gelmedi, hâlâ bekliyor
+
+    result = worker.flush_once()
+    assert result is True
+    assert outbox.pending_count() == 1
+    assert publisher.slot_changed_calls == [(1, None, "OCCUPIED", 1), (1, None, "OCCUPIED", 1)]
+
+
+def test_flush_once_marks_sent_only_after_on_ack_fires(tmp_path):
+    """on_ack callback'i manuel tetiklenince (gerçek PUBACK'i simüle eder)
+    satır gerçekten 'gönderildi' işaretlenir."""
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    captured_on_ack = []
+
+    class CapturingPublisher:
+        def publish_slot_changed(self, slot_id, prev_status, status, version, confidence=None, epoch=None,
+                                  on_ack=None):
+            captured_on_ack.append(on_ack)
+            return True
+
+    worker = OutboxWorker(outbox, CapturingPublisher())
+
+    result = worker.flush_once()
+    assert result is True
+    assert outbox.pending_count() == 1
+
+    captured_on_ack[0]()
+    assert outbox.pending_count() == 0
 
 
 def test_flush_once_is_noop_when_nothing_pending(tmp_path):

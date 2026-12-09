@@ -5,6 +5,12 @@ from park_slot.services.mqtt_publisher import MqttPublisher
 from park_slot.settings import MqttConfig
 
 
+class _FakeMessageInfo:
+    def __init__(self, mid: int, rc: int = 0):
+        self.mid = mid
+        self.rc = rc
+
+
 class FakeMqttClient:
     """Gerçek paho-mqtt Client'ın yerine geçen, yayınları bellekte tutan sahte client."""
 
@@ -13,6 +19,8 @@ class FakeMqttClient:
         self._raise_on_publish = raise_on_publish
         self._connected = connected
         self.on_connect = None
+        self.on_publish = None
+        self._next_mid = 1
 
     def is_connected(self) -> bool:
         return self._connected
@@ -21,6 +29,9 @@ class FakeMqttClient:
         if self._raise_on_publish:
             raise RuntimeError("broker bağlantısı yok")
         self.published.append((topic, payload, qos))
+        mid = self._next_mid
+        self._next_mid += 1
+        return _FakeMessageInfo(mid)
 
     def simulate_connect(self, reason_code: int = 0) -> None:
         """Gerçek paho client'ın bağlantı kurulunca self.on_connect'i
@@ -28,6 +39,13 @@ class FakeMqttClient:
         self._connected = True
         if self.on_connect is not None:
             self.on_connect(self, None, None, reason_code)
+
+    def simulate_puback(self, mid: int, reason_code: int = 0) -> None:
+        """OI-O / GAP #15-C7: broker'ın bu mid için PUBACK gönderdiğini simüle
+        eder (bkz. MqttPublisher._on_publish) - gerçek client'ta paho'nun
+        network thread'inde, publish()'ten BAĞIMSIZ bir zamanda tetiklenir."""
+        if self.on_publish is not None:
+            self.on_publish(self, None, mid, reason_code)
 
 
 def make_status(
@@ -224,6 +242,49 @@ def test_publish_slot_changed_no_dedup_same_payload_sent_twice():
     publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3)
 
     assert len(client.published) == 2
+
+
+def test_publish_slot_changed_does_not_call_on_ack_before_puback():
+    """OI-O / GAP #15-C7: client.publish() başarıyla kuyruğa alsa bile
+    (lokal), broker PUBACK'i gelmeden on_ack ÇAĞRILMAMALI - yerel kuyruğa
+    alınma 'gönderildi' anlamına gelmiyor."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+    acked = []
+
+    result = publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3, on_ack=lambda: acked.append(True))
+
+    assert result is True
+    assert acked == []
+
+
+def test_publish_slot_changed_calls_on_ack_when_matching_puback_arrives():
+    """PUBACK gerçekten gelince (doğru mid ile), on_ack tam o anda tetiklenir."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+    acked = []
+
+    publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3, on_ack=lambda: acked.append(True))
+    client.simulate_puback(mid=1)
+
+    assert acked == [True]
+
+
+def test_publish_slot_changed_on_ack_not_triggered_by_unrelated_puback():
+    """Başka bir mid için gelen PUBACK, bu satırın on_ack'ini tetiklememeli -
+    birden fazla bekleyen mesaj varken karışmadığını doğrular."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+    acked = []
+
+    publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3, on_ack=lambda: acked.append(1))
+    publisher.publish_slot_changed(2, "EMPTY", "OCCUPIED", 1, on_ack=lambda: acked.append(2))
+    client.simulate_puback(mid=2)
+
+    assert acked == [2]
+
+    client.simulate_puback(mid=1)
+    assert acked == [2, 1]
 
 
 def test_enable_startup_snapshot_sends_immediately_when_already_connected():

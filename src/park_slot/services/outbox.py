@@ -220,6 +220,21 @@ class Outbox:
                     (now, max_id),
                 )
 
+    def mark_sent(self, row_id: int) -> None:
+        """OI-O / GAP #15-C7: mark_sent_up_to'nun TEKİL satır hâli -
+        MqttPublisher'ın on_ack callback'i (broker PUBACK'i gerçekten
+        geldiğinde, bkz. MqttPublisher._on_publish) tarafından çağrılır.
+        'up_to' aralık mantığı yerine tekil id kullanılır - PUBACK'lerin id
+        sırasıyla geleceği garanti değildir (pratikte tek TCP bağlantısında
+        öyle olsa da, MQTT spesifikasyonu bunu zorunlu kılmaz)."""
+        now = int(self._clock())
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE outbox SET sent_at = ? WHERE sent_at IS NULL AND id = ?",
+                    (now, row_id),
+                )
+
     def record_attempt_failure(self) -> None:
         with self._lock:
             with self._conn:
@@ -284,9 +299,18 @@ class OutboxWorker:
         sırasıyla TEK BİR delta mesajı olarak göndermeyi dener (publish_raw/tam
         snapshot artık burada kullanılmıyor - o sadece restart/ilk bağlantıda
         bir kez, __main__.py'de). İlk başarısız satırda durur (sıra garantisi);
-        o noktaya kadar başarıyla gönderilenler 'gönderildi' işaretlenir,
         kalanlar (ve bir sonraki tick'te eklenecek yeni satırlar) attempt_count
         artırılıp bir sonraki tick'e bırakılır.
+
+        OI-O / GAP #15-C7: bir satır burada "başarılı" sayılması (döngünün
+        devam etmesi) SADECE publish_slot_changed'in client.publish()'i
+        hatasız kuyruğa aldığı anlamına gelir - 'gönderildi' (mark_sent)
+        işaretlemesi artık BURADA değil, her satıra özel on_ack callback'i
+        içinde yapılır; bu callback broker'dan GERÇEK PUBACK gelince tetiklenir
+        (bkz. MqttPublisher._on_publish). Böylece backend/süreç PUBACK'ten
+        ÖNCE çökerse satır 'sent_at IS NULL' kalır ve bir sonraki tick'te
+        yeniden denenir - önceki davranış (yerel kuyruğa alınır alınmaz
+        işaretleme) bu durumda mesajı sessizce kaybediyordu.
 
         Aşama 7 (PR b): self._publishing_paused true ise (NTP drift/erişim
         hatası) no-op (True) döner - outbox birikmeye devam eder, yayın yapılmaz."""
@@ -297,23 +321,16 @@ class OutboxWorker:
         if not rows:
             return True
 
-        last_sent_id = None
         for row_id, slot_id, status, prev_status, version, confidence in rows:
-            if self._publisher.publish_slot_changed(
-                slot_id, prev_status, status, version, confidence=confidence, epoch=self._outbox.epoch
-            ):
-                last_sent_id = row_id
-            else:
-                break
+            accepted = self._publisher.publish_slot_changed(
+                slot_id, prev_status, status, version, confidence=confidence, epoch=self._outbox.epoch,
+                on_ack=lambda rid=row_id: self._outbox.mark_sent(rid),
+            )
+            if not accepted:
+                self._outbox.record_attempt_failure()
+                return False
 
-        if last_sent_id is not None:
-            self._outbox.mark_sent_up_to(last_sent_id)
-
-        if last_sent_id == rows[-1][0]:
-            return True
-
-        self._outbox.record_attempt_failure()
-        return False
+        return True
 
     def snapshot_once(self) -> bool:
         """ADR-008 periyodik reconciliation: outbox'taki durumdan BAĞIMSIZ
