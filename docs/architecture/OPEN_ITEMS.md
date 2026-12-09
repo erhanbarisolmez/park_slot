@@ -35,7 +35,8 @@ BU listedir).
 | 13 | PR-M | GAP#25 füzyon→occupancy bağlantısı | Soru 2 CEVAPLANDI (aşağıda) — ürün kararı: evet, bağlanmalı | **Açık (uygulama bekliyor, karar netleşti)** |
 | 14 | PR-N | KVKK plaka verisi saklama/silme politikası — Claude'un rolü: **teknik envantar üretmek** (hangi tablo/kolonda plaka/kullanıcı verisi saklanıyor, ne kadar süreyle, kim okuyabiliyor); **politika kararı hukuk/ürün sahipliğinde**, Claude karar vermez | Soru 4 CEVAPLANDI (aşağıda) | **Açık (teknik envanter dokümanı yazılmadı)** |
 | 15 | — | **(YENİ, 2026-12-08) C1:** `CameraDetectionMqttHandler`/`CameraSlotChangedMqttHandler` Kafka'ya async publish ediyor ama `CompletableFuture`'ı beklemiyor — MQTT ack, Kafka send-success'e bağlı değil → publish başarısız olursa mesaj sessizce kaybolabiliyor. Öneri: PR-C (DLQ ack-önce/publish-sonra race) ile birleştirilip tek PR'da çözülmeli. | PR-C ile aynı hata sınıfı, aynı PR'da ele alınmalı | **Çözüldü ve canlıya deploy edildi (2026-12-09) — selfpark-backend PR #34 (`fix/c1-mqtt-ack-kafka-publish-confirm`), merge edildi + `docker compose up -d --build` ile deploy edildi, `/actuator/health` → `UP` doğrulandı. Manuel MQTT ack artık Kafka publish'in `CompletableFuture` sonucuna bağlı (16/16 yeni test geçti).** |
-| 16 | — | **(YENİ, 2026-12-08) C2:** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük BACKWARD varsayılanına bağımlı. | Yok | **Açık — küçük, öncelik sırasına eklenmedi** |
+| 16 | — | **(YENİ, 2026-12-08) C2:** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük BACKWARD varsayılanına bağımlı. | Yok | **Açık — küçük, öncelik sırasına eklenmedi. 2026-12-09'da kodla yeniden doğrulandı (tam repo taraması), hâlâ geçerli.** |
+| 17 | — | **(YENİ, 2026-12-09) C3:** backend dokümanları (`README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md`) topic'i `cameraDetection.v0` diye anıyor, gerçek kod/config `v1` kullanıyor. | Yok | **Açık — küçük, doc-only, davranış etkisi yok** |
 
 ### PR-B zamanlaması — ÇÖZÜLMEMİŞ ÇELİŞKİ (bir dahaki oturumda kullanıcıya sorulmalı)
 
@@ -78,6 +79,7 @@ bekleyelim?"
 - **ADR-016'nın "madde 1" eksiği (version'ın wall-clock'tan DB sayacına taşınması)** — selfpark-backend PR #32 ile TAMAMLANDI/merge edildi, canlıya deploy edildi (2026-12-08). ADR dokümanı (park_slot PR #2) ve bu dosya (PR-D satırı) senkronlandı.
 - ADR-013/ADR-015/GAP#14 satırlarının "henüz uygulanmadı" diyen bayat başlıkları — bu PR'da düzeltildi (bkz. bölüm 4).
 - **`CURRENT_STATE.md`'nin tam yeniden doğrulaması (2026-12-08):** 5 paralel taramayla her bölüm güncel koda karşı kontrol edildi; §2 (uçtan uca akış), §4 (SQLite/outbox — TAMAMEN YANLIŞ çıktı), §6 (anomaly_detection bağlantısı), §7 (MQTT altyapısı, 2 satır), §10 (FREE↔OCCUPIED bildirimi — TAMAMEN YANLIŞ çıktı), §11 (veri sahipliği) güncellendi; orijinal metin silinmedi, altına tarihli "Güncelleme" blokları eklendi. Tam konsolide özet: `selfpark-backend-v0-main/docs/STATUS_REPORT_2026-12-08.md`.
+- **`selfpark.mqtt.cameraDetection.v1` tüketim durumu (2026-12-09 doğrulandı):** 2026-12-08 turunda UNKNOWN/NEEDS VERIFICATION olarak işaretlenmişti. 2 Explore agent'ıyla (backend + park_slot) hedefli yeniden doğrulamada çözüldü — topic Kafka Streams ile değil ama `CentralEventConsumer`'ın generic `@KafkaListener`'ı → `CameraSlotChangeConsumer` → `ParkOccupancyService.processDetection` zinciriyle gerçekten tüketiliyor (ADR-006 tam-snapshot yolu), write-only/dead topic değil. `CURRENT_STATE.md` §2/§5 ve `UNKNOWN / NEEDS VERIFICATION` listesi güncellendi.
 
 ---
 
@@ -88,9 +90,15 @@ bekleyelim?"
 3. **ADR-010 vs ADR-016/PR#32** (eskalasyon sırası atlandı, eşik kanıtı yok) — **ÇÖZÜLDÜ**: kullanıcı geriye dönük kabul etti (bkz. bölüm 2, soru 3).
 4. NAMING_CONVENTIONS.md'nin örnek metriği (`ws_fanout_redis_publish_failed_total`) kodda yoktu — **düzeltildi** (bu PR).
 5. Görevin kendi varsayımı ("ANPR/KVKK muhtemelen non-issue") kodla çelişiyordu (gerçek plaka+kullanıcı verisi saklanıyor) — **sahiplik netleşti** (bkz. bölüm 2, soru 4), teknik envanter dokümanı (PR-N) hâlâ yazılmadı.
+6. **(YENİ, 2026-12-09) C3 — backend dokümanları `cameraDetection.v0` diyor, kod `v1` kullanıyor:** `README.md:185,240`, `ARCHITECTURE.md:39,535,600,602`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md:764,1498` hâlâ `v0` referanslı; gerçek kod/config (`application.yml:252`, `TopicKey.java`, `CameraDetectionEventConverter.java:25`, tüm testler) `v1` kullanıyor — **düzeltilmedi**, minor/doc-only, ayrı küçük bir PR'a bırakıldı.
 
 ---
 
 ## 5. Kaynak
 
 Bu dosyanın tam gerekçesi/kanıtları (file:line) için 2026-12-08 tarihli oturumun tam raporuna bakın (bu oturumda chat içinde üretildi, henüz ayrı bir arşiv dosyası yok — gelecekte bu dosyaya taşınabilir). PR-D'nin tamamlanma detayları için: `selfpark-backend` PR #32 (commit mesajı + testler) ve park_slot PR #2 (ADR-016 doküman senkronu).
+
+**2026-12-09 ek tur:** C1'in canlı deploy durumu (PR #34) ve `cameraDetection.v1`
+tüketim sorusu, 2 paralel Explore agent'ıyla (biri backend, biri park_slot
+kod sapması kontrolü) hedefli olarak yeniden doğrulandı — yeni bulgular bu
+dosyaya ve `CURRENT_STATE.md`'ye işlendi, `selfpark-backend-v0-main/docs/STATUS_REPORT_2026-12-08.md`'ye de ayrı bir güncelleme bloğu eklendi (PR #36).
