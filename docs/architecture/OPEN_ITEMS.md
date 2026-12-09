@@ -30,7 +30,7 @@ BU listedir).
 
 | # | PR | Kapsam | Bağımlılık | Durum |
 |---|---|---|---|---|
-| 1 | OI-A | Twilio/Iyzico anahtar rotasyonu **ÖNCE**, ardından JWT anahtar rotasyonu + `.env.example` scrub (**öncelik düzeltmesi, 2026-12-08**: ilk sırada JWT değil Twilio/Iyzico) | Yok | **Açık — 2026-12-09'da bugün başlanması onaylandı, uygulama bu oturumda sürüyor.** |
+| 1 | OI-A | Twilio/Iyzico anahtar rotasyonu **ÖNCE**, ardından JWT anahtar rotasyonu + `.env.example` scrub (**öncelik düzeltmesi, 2026-12-08**: ilk sırada JWT değil Twilio/Iyzico) | Yok | **Büyük ölçüde TAMAMLANDI (selfpark-backend PR #43, 2026-12-09, merge onayı bekliyor).** Kapsam beklenenden büyük çıktı: JWT secret default'u ÇİFT tanımlıydı (`application.yml` + `JwtService.java`), ikisi de kaldırıldı (artık env var zorunlu). **Yeni bulgu:** `PaymentManager.java` (aktif, `PaymentController`'a bağlı) gerçek bir Iyzico sandbox key/secret'ını kod içinde sabit kodluyordu — `@Value` injection'a taşındı. `.env.example` + 12 doküman dosyasındaki sızdırılmış Twilio/Iyzico değerleri redakte edildi. Gitleaks secret scanning eklendi. **Kullanıcı kararı (2026-12-09): Twilio/Iyzico test/sandbox API'leri olduğundan GERÇEK döndürme yapılmayacak, aynı değerlerle kullanılmaya devam edilecek — bu nedenle git geçmişi de yeniden yazılmayacak.** Kod tarafındaki "sabit kodlama yok, env var'dan oku" düzeltmesi kalıcı iyi pratik olarak duruyor, sadece panellerde gerçek anahtar rotasyonu yapılmadı. |
 | 2 | OI-B | `passwordUpdate` IDOR fix (hedef=oturum kullanıcısı) | Yok | **Açık — zamanlama netleşti (2026-12-09): Kafka/Redis/geliştirme işi bitene kadar bekliyor, öncelik sırasındaki yerinde (2.) kalıyor.** |
 | 3 | OI-C | DLQ ack-önce-publish-sonra race fix (`CentralEventConsumer.routeToDLQ`) | Yok | **Açık** |
 | 4 | OI-D | ADR-016 `occupancy_version` DB sayacı (wall-clock'tan taşı) + `REPEATABLE_READ` + race testi + ADR doc senkronu | Yok | **TAMAMLANDI — merge edildi (selfpark-backend PR #32, 2026-12-08).** Code review'da (medium) bulunan 2 ek düzeltme de merge edildi: self-invocation'ın `REPEATABLE_READ`'i atlaması (`@Lazy self`), `upsertSlotLayout`'un no-op'ta version artırması (`anyWritten` kapısı). Canlıya deploy edildi, `/actuator/health` UP doğrulandı. |
@@ -96,8 +96,10 @@ cevaplandı: Kafka/Redis/geliştirme işi bitene kadar OI-B beklesin** —
 4. ~~C8~~ → **CEVAPLANDI: düzeltilecek (OI-P, satır 24).**
 5. ~~SLO hedefi~~ → **CEVAPLANDI: p95 &lt;8s önerisi, GAP#26 ölçümünden sonra
    teyit edilecek (bkz. "## 2c").**
-6. ~~Twilio/Iyzico tarihi~~ → henüz CEVAPLANMADI, kullanıcı ayrıca
-   bildirecek — "kullanıcı aksiyonu bekliyor" olarak kalıyor.
+6. ~~Twilio/Iyzico tarihi~~ → **CEVAPLANDI (2026-12-09, aynı gün):** test/
+   sandbox API'leri olduğundan önemli değil, GERÇEK döndürme yapılmayacak,
+   aynı değerlerle kullanılmaya devam edilecek. Git geçmişi de bu nedenle
+   yeniden yazılmayacak (bkz. OI-A satırı, satır 33).
 
 Kaynak: `selfpark-backend-v0-main/docs/CONNECTIVITY_STATUS_REPORT_2026-12-09.md`
 §7 ve canlı sayfa https://claude.ai/artifact/FbqdmikV4hFJAeB6DvgCTx §7
