@@ -49,6 +49,11 @@ Kanıt: `CameraDetectionMqttHandler.java` (ADIM 1 → ADIM 2 sırası), `ParkOcc
 > Edge: capture → inference → `state_store.update_batch` (hysteresis, `confirm_seconds` varsayılanı artık **10.0**, eski değer 4.0 — bkz. §3; ayrıca kamera 120s kare üretmezse watchdog `mark_all_unknown()` tetikliyor, ADR-008, bkz. §3) → `services/mqtt_publisher.py` artık doğrudan çağrılmıyor, publish `Outbox.on_slot_change` (SQLite WAL transactional outbox, bkz. §4, ADR-004) → `OutboxWorker` → MQTT; `api/ws.py` (yerel WS, bağımsız, bkz. §9) ve `prediction_log` değişmedi.
 > MQTT broker → backend: `automaticReconnect=true, maxReconnectDelay=30000` artık set edilmiş (bkz. §7, eski doküman "çağrılmamış" diyordu). Backend handler'ı artık (a) senkron: DB yazımı ham `{cameraCode}-{slotId}` değil, kalıcı `parkSlotId`/`SlotIdentityResolver` bazlı (bkz. §8, 2026-11-27'den beri geçerli) + Redis snapshot cache (ADR-016, Lua script version-gated) + WS broadcast — artık tek instance'a bağımlı DEĞİL, Redis Pub/Sub relay ile cross-instance dağıtılıyor (ADR-014/GAP#14, bkz. §11); (b) async (hâlâ best-effort, "ADIM 2"): Kafka publish — dönen `CompletableFuture` hiç beklenmiyor (yeni bulgu "C1", bkz. §5). `selfpark.mqtt.cameraSlotChanged.v1` artık GERÇEKTEN tüketiliyor: Kafka Streams (`PhysicalSlotGroupFusionDetector` ADR-012, `CameraSlotHealthAnomalyDetector` ADR-013, bkz. §5/§6) — eski doküman "hiçbir consumer okumuyor" diyordu, bu topic için artık YANLIŞ. `selfpark.mqtt.cameraDetection.v1`'in tüketilip tüketilmediği bu turda doğrulanmadı (UNKNOWN/NEEDS VERIFICATION).
 
+> **Güncelleme (2026-12-09):** `cameraDetection.v1`'in UNKNOWN/NEEDS
+> VERIFICATION durumu çözüldü — **tüketiliyor**. Kafka Streams değil,
+> `CentralEventConsumer`'ın generic `@KafkaListener`'ı tüketiyor (bkz. §5'teki
+> 2026-12-09 güncelleme bloğu için tam kanıt zinciri).
+
 ## 3. PyTorch Inference → Slot State Engine
 
 | Soru | Bulgu | Kanıt |
@@ -109,6 +114,29 @@ paho-mqtt'nin `publish()` çağrısı QoS>0'da bile ağ hatasında genelde excep
 > İki YENİ bulgu (bu turda tespit edildi, henüz hiçbir GAP/PR'da yok):
 > - **C1 (önemli):** `CameraDetectionMqttHandler`/`CameraSlotChangedMqttHandler` Kafka'ya async publish ediyor ama dönen `CompletableFuture`'ı hiç beklemiyor/işlemiyor — yukarıdaki DLQ satırının çözdüğü ack-önce/publish-sonra race'in AYNI hata sınıfı, ama ana veri yolunda. Kafka publish başarısız olursa MQTT zaten QoS1 ACK'lenmiş olduğu için broker mesajı tekrar yollamıyor → mesaj iki güvenli sistemin arasında, hiçbirine düşmeden kaybolabiliyor. Öneri: manuel MQTT ack, Kafka send-success'e (Future sonucuna) bağlı; DLQ fix'iyle tek PR'da birleştirilmeli.
 > - **C2 (küçük):** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük varsayılanına (BACKWARD) bağımlı.
+>
+> **Güncelleme (2026-12-09):**
+> - **"Topic tüketiliyor mu?" sorusu `cameraDetection.v1` için de çözüldü —
+>   EVET, tüketiliyor.** Kanıt zinciri: `application.yml:250-259`'da
+>   `category: EVENT` → `KafkaTopicRegistry.getConsumableTopicNames()`
+>   (`KafkaTopicRegistry.java:132-143`) bu kategoriyi dahil ediyor →
+>   `CentralEventConsumer`'ın generic `@KafkaListener`'ı
+>   (`CentralEventConsumer.java:151-155`) dinliyor →
+>   `EventHandlerConfiguration.java:80-88`'de `CameraSlotChangeConsumer`,
+>   `CameraDetectionEvent.class` için kayıtlı → `CameraSlotChangeConsumer.java:30-57`,
+>   `parkOccupancyService.processDetection(...)` çağırıyor (ADR-006 tam-
+>   snapshot yolu). Yukarıdaki tablonun "HAYIR" satırı artık **YANLIŞ** —
+>   bu topic Kafka Streams ile değil ama `CentralEventConsumer`'ın generic
+>   event-dispatch mekanizmasıyla gerçekten tüketiliyor, write-only arşiv
+>   değil.
+> - **C1 artık çözüldü ve canlıya deploy edildi** — selfpark-backend PR #34,
+>   merge + `docker compose up -d --build` ile deploy, `/actuator/health`
+>   → `UP` doğrulandı.
+> - **Yeni, küçük bulgu — C3 (doc-only, davranış etkisi yok):** backend'in
+>   `README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`,
+>   `docs/kafka/kafka-architecture-guide.md` dosyaları topic'i hâlâ
+>   `cameraDetection.v0` diye anıyor, kod/config `v1` kullanıyor — bu turda
+>   düzeltilmedi, sadece kayda geçirildi.
 
 ## 6. anomaly_detection Modülü ile İlişki
 
@@ -192,4 +220,4 @@ Kanıt: `ParkOccupancyManager.java:76-78,168-171`.
 - Toplu-engellenme (occlusion) tespitinin production'da gerçek false-positive oranı (log/saha verisi gerekir).
 - Diğer MQTT handler'ların (örn. LockSensorMqttHandler) `kafkaFailureChannel`'ı kullanıp kullanmadığı (bu tur kapsam dışı bırakıldı).
 - Çoklu kamera-aynı-slot senaryosunda backend'in herhangi bir çakışma/uyarı validasyonu üretip üretmediği (muhtemelen yok, ama `ParkOccupancyManager`/`CameraService`'in tam taranması gerekir).
-- `selfpark.mqtt.cameraDetection.v1` topic'inin gerçekten tüketilip tüketilmediği (2026-12-08 turunda sadece `cameraSlotChanged.v1` doğrulandı, bu topic doğrulanmadı — bkz. §5).
+- ~~`selfpark.mqtt.cameraDetection.v1` topic'inin gerçekten tüketilip tüketilmediği (2026-12-08 turunda sadece `cameraSlotChanged.v1` doğrulandı, bu topic doğrulanmadı — bkz. §5).~~ **ÇÖZÜLDÜ (2026-12-09)** — tüketiliyor, bkz. §5'teki 2026-12-09 güncelleme bloğu.
