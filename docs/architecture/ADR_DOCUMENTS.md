@@ -642,6 +642,18 @@ faydası yok, sadece ek risk.
 > #23 ile **2026-12-04'te merge edildi — ÇÖZÜLDÜ**, aşağıdaki "Alt-karar 2"
 > bölümünde ayrıca işaretlendi. Alt-karar 3 (GAP #15, MQTT tek-aktif-bridge):
 > hiç kod yazılmadı — hâlâ açık (tasarım aşağıda duruyor).
+>
+> **Status update (2026-12-09):** Alt-karar 1 (GAP #8) artık **ÇÖZÜLDÜ** —
+> PR #22, runbook'un "Yol 1" adımlarıyla merge edildi ve deploy edildi;
+> deploy sırasında bulunan 2 ek sorun (port çakışması + broker-seviyesi
+> `default.replication.factor` eksikliği) PR #37'de düzeltildi.
+> `kafka-topics --describe` ile RF=3/ISR=1,2,3 doğrulandı. Not: 3 broker da
+> aynı Docker host'ta çalışıyor — bu, broker-process seviyesinde
+> yedeklilik sağlıyor, host-seviyesinde değil. Alt-karar 3 (GAP #15) hâlâ
+> açık, kod yazılmadı; 2026-12-09'da seçenekler (broker-native köprü,
+> Kafka Connect connector, bu ADR'nin kendi Postgres lease tasarımı)
+> lisans/mimari açısından yeniden değerlendirildi, Postgres lease önerisi
+> doğrulandı (bkz. `CONNECTIVITY_STATUS_REPORT_2026-12-09.md` §7.2).
 
 **Backend-only** (selfpark-backend) — park_slot/edge'de hiçbir değişiklik gerekmiyor; edge zaten MQTT'ye tek bir yayıncı olarak konuşuyor, bu ADR'nin üç alt-kararı da MQTT broker'ın ARKASINDAKİ (backend) tarafı ilgilendiriyor.
 
@@ -739,15 +751,16 @@ Mevcut altyapı taraması:
 
 ---
 
-## ADR-016: Redis Snapshot Cache — `parkOccupancy` okumalarını DB yükünden ayırma (GAP #24) (onaylı tasarım, PR #32'de uygulandı, henüz merge edilmedi)
+## ADR-016: Redis Snapshot Cache — `parkOccupancy` okumalarını DB yükünden ayırma (GAP #24) (TAMAMLANDI — PR #32 merge edildi ve deploy edildi, 2026-12-08)
 
 **Onay durumu (2026-12-04):** 2026-12-04 doğrulama turunda eksik bulunan 3 madde
 (aggregate version, Lua ile atomik version-kontrolü + HSET + PUBLISH, istemci
 version-boşluğu tespiti) kullanıcı onayıyla aşağıya eklendi — ADR artık
 **onaylı tasarım**, uygulamaya (kod) henüz geçilmedi.
 
-> **Durum notu (2026-12-08):** Uygulama `selfpark-backend` PR #32'de **açık/henüz
-> merge edilmedi** olarak sürüyor — cache-aside okuma, tek Lua script
+> **Durum notu (2026-12-08, 2026-12-09'da güncellendi):** Uygulama
+> `selfpark-backend` PR #32 ile **merge edildi ve deploy edildi** —
+> cache-aside okuma, tek Lua script
 > (version+HSET+PEXPIRE+PUBLISH), AFTER_COMMIT'te tek birleşik listener,
 > single-flight okuma ve 5 dakikalık TTL koda geçmiş durumda. **"Madde 1"
 > (aggregate version'ın wall-clock yerine park başına monotonik bir DB sayacına
