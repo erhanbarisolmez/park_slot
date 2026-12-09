@@ -66,7 +66,13 @@ class MqttPublisher:
         self._settings = settings
         self._camera_id = camera_id
         self._state_store = state_store
-        self._lock = threading.Lock()
+        # RLock (reentrant) - OI-O / GAP #15-C7: publish_slot_changed artık publish()
+        # çağrısını da bu kilit altında yapıyor; QoS 0'da paho on_publish'i publish()
+        # DÖNMEDEN ÖNCE, AYNI thread'de senkron tetikler - normal Lock bu durumda
+        # kendi kendini kilitlerdi (_on_publish de aynı kilidi istiyor). Bu tasarım
+        # zaten QoS>=1'i öngördüğü için (gerçek PUBACK anlamı yok QoS 0'da) bu dal
+        # pratikte kullanılmıyor, ama RLock yine de güvenli/ucuz bir garanti.
+        self._lock = threading.RLock()
         self._last_payload: Optional[dict] = None
         self._client = None
         self._snapshot_provider: Optional[Callable[[], dict]] = None
@@ -306,20 +312,31 @@ class MqttPublisher:
         if confidence is not None:
             body_dict["confidence"] = confidence
         body = json.dumps(body_dict)
+        ack_now = False
         try:
-            info = self._client.publish(topic, body, qos=self._settings.qos)
-            if info is not None and getattr(info, "rc", 0) != 0:
-                logger.error("MQTT slot-changed publish başarısız (topic=%s, rc=%s)", topic, info.rc)
-                return False
+            # publish() ve _pending_acks kaydı AYNI kilit altında - _on_publish de
+            # aynı kilidi tuttuğu için (bkz. _on_publish), broker'ın PUBACK'i publish()
+            # döner dönmez (ör. loopback broker'da) gelse bile, kayıt tamamlanmadan
+            # _on_publish bu mid'i işleyemez. Kilit publish()'ten SONRAYA alınsaydı,
+            # publish() ile kayıt arasındaki o kısa aralıkta gelen bir PUBACK mid'i
+            # haritada bulamaz, on_ack sessizce kaybolurdu (satır kaybolmaz - bir
+            # sonraki tick'te yeniden denenir - ama gereksiz bir duplicate gönderime
+            # yol açardı).
+            with self._lock:
+                info = self._client.publish(topic, body, qos=self._settings.qos)
+                if info is not None and getattr(info, "rc", 0) != 0:
+                    logger.error("MQTT slot-changed publish başarısız (topic=%s, rc=%s)", topic, info.rc)
+                    return False
+                if on_ack is not None:
+                    mid = getattr(info, "mid", None)
+                    if mid is None:
+                        ack_now = True
+                    else:
+                        self._pending_acks[mid] = on_ack
         except Exception as e:
             logger.error("MQTT slot-changed publish başarısız (topic=%s): %s", topic, e)
             return False
 
-        if on_ack is not None:
-            mid = getattr(info, "mid", None)
-            if mid is None:
-                on_ack()
-            else:
-                with self._lock:
-                    self._pending_acks[mid] = on_ack
+        if ack_now:
+            on_ack()
         return True
