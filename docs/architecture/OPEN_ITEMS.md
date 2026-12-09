@@ -21,7 +21,7 @@ BU listedir).
 | # | PR | Kapsam | Bağımlılık | Durum |
 |---|---|---|---|---|
 | 1 | PR-A | Twilio/Iyzico anahtar rotasyonu **ÖNCE**, ardından JWT anahtar rotasyonu + `.env.example` scrub (**öncelik düzeltmesi, 2026-12-08**: ilk sırada JWT değil Twilio/Iyzico) | Yok | **Açık** |
-| 2 | PR-B | `passwordUpdate` IDOR fix (hedef=oturum kullanıcısı) | Yok | **Açık — zamanlama NET DEĞİL, bkz. not aşağıda** |
+| 2 | PR-B | `passwordUpdate` IDOR fix (hedef=oturum kullanıcısı) | Yok | **Açık — zamanlama netleşti (2026-12-09): Kafka/Redis/geliştirme işi bitene kadar bekliyor, öncelik sırasındaki yerinde (2.) kalıyor.** |
 | 3 | PR-C | DLQ ack-önce-publish-sonra race fix (`CentralEventConsumer.routeToDLQ`) | Yok | **Açık** |
 | 4 | PR-D | ADR-016 `occupancy_version` DB sayacı (wall-clock'tan taşı) + `REPEATABLE_READ` + race testi + ADR doc senkronu | Yok | **TAMAMLANDI — merge edildi (selfpark-backend PR #32, 2026-12-08).** Code review'da (medium) bulunan 2 ek düzeltme de merge edildi: self-invocation'ın `REPEATABLE_READ`'i atlaması (`@Lazy self`), `upsertSlotLayout`'un no-op'ta version artırması (`anyWritten` kapısı). Canlıya deploy edildi, `/actuator/health` UP doğrulandı. |
 | 5 | PR-H | Doküman hijyeni: ADR-013/014/015/016 başlıkları + NAMING_CONVENTIONS.md metrik örneği + GAP#14 satırı + bu dosya | Yok | **TAMAMLANDI** — ADR-016 kısmı ayrı bir doküman-only PR'da (park_slot PR #2) merge edildi; ADR-013/014/015/GAP#14/NAMING_CONVENTIONS/CLAUDE.md düzeltmeleri BU PR'da. |
@@ -38,16 +38,14 @@ BU listedir).
 | 16 | — | **(YENİ, 2026-12-08) C2:** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük BACKWARD varsayılanına bağımlı. | Yok | **Açık — küçük, öncelik sırasına eklenmedi. 2026-12-09'da kodla yeniden doğrulandı (tam repo taraması), hâlâ geçerli.** |
 | 17 | — | **(YENİ, 2026-12-09) C3:** backend dokümanları (`README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md`) topic'i `cameraDetection.v0` diye anıyor, gerçek kod/config `v1` kullanıyor. | Yok | **Açık — küçük, doc-only, davranış etkisi yok** |
 
-### PR-B zamanlaması — ÇÖZÜLMEMİŞ ÇELİŞKİ (bir dahaki oturumda kullanıcıya sorulmalı)
+### PR-B zamanlaması — ÇÖZÜLDÜ (2026-12-09, kullanıcıya doğrudan soruldu)
 
 Kullanıcı bir mesajda "passwordUpdate hotfix'i ŞİMDİ yapılsın, ertelenmesin"
-dedi (rapor sonrası karar belgesinde). Ama bu kararın HEMEN ardından gelen bir
-başka mesajda tüm güvenlik/doküman işi ("bu düzeltmeleri daha sonra
-yapabilirim, şu anlık aciliyeti yok, geliştirmeye odaklanalım") ertelendi —
-bu ikinci mesajın PR-B'yi de kapsayıp kapsamadığı netleşmedi. **Varsayım
-yapılmadı** — bir dahaki oturumda doğrudan sorulmalı: "passwordUpdate IDOR
-fix'ini şimdi mi yapalım, yoksa Kafka/Redis/geliştirme işi bitene kadar mı
-bekleyelim?"
+demişti (rapor sonrası karar belgesinde), ama hemen ardından gelen bir başka
+mesajda tüm güvenlik/doküman işi ertelenmiş ve bu ikinci mesajın PR-B'yi de
+kapsayıp kapsamadığı netleşmemişti. **2026-12-09'da doğrudan soruldu ve
+cevaplandı: Kafka/Redis/geliştirme işi bitene kadar PR-B beklesin** —
+öncelik sırasındaki yerinde (2.) kalıyor, şimdi ayrıca hızlandırılmıyor.
 
 ---
 
@@ -63,8 +61,9 @@ bekleyelim?"
 4. **KVKK/plaka verisi saklama politikası sahibi kim?** → Teknik tespit/envanter
    **Claude'un işi** (PR-N), nihai politika kararı **hukuk/ürün sahipliğinde** —
    Claude bu kararı vermez, sadece malzemeyi hazırlar.
-5. **`passwordUpdate` hotfix zamanlaması** → **ÇÖZÜLMEDİ**, bkz. yukarıdaki
-   "PR-B zamanlaması" notu — bu tek soru hâlâ açık, diğer 4'ü kapandı.
+5. **`passwordUpdate` hotfix zamanlaması** → **ÇÖZÜLDÜ (2026-12-09)** —
+   Kafka/Redis/geliştirme işi bitene kadar PR-B beklesin, bkz. yukarıdaki
+   "PR-B zamanlaması" notu. Artık 5 sorunun hepsi kapandı.
 
 ---
 
