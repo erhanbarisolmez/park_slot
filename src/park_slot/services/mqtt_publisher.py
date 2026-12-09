@@ -66,17 +66,40 @@ class MqttPublisher:
         self._settings = settings
         self._camera_id = camera_id
         self._state_store = state_store
-        self._lock = threading.Lock()
+        # RLock (reentrant) - OI-O / GAP #15-C7: publish_slot_changed artık publish()
+        # çağrısını da bu kilit altında yapıyor; QoS 0'da paho on_publish'i publish()
+        # DÖNMEDEN ÖNCE, AYNI thread'de senkron tetikler - normal Lock bu durumda
+        # kendi kendini kilitlerdi (_on_publish de aynı kilidi istiyor). Bu tasarım
+        # zaten QoS>=1'i öngördüğü için (gerçek PUBACK anlamı yok QoS 0'da) bu dal
+        # pratikte kullanılmıyor, ama RLock yine de güvenli/ucuz bir garanti.
+        self._lock = threading.RLock()
         self._last_payload: Optional[dict] = None
         self._client = None
         self._snapshot_provider: Optional[Callable[[], dict]] = None
         self._snapshot_epoch: Optional[int] = None
+        # OI-O / GAP #15-C7: mid -> (kayıt_zamanı, on_ack) eşlemesi. publish_slot_changed'in
+        # döndürdüğü MQTTMessageInfo.mid, broker PUBACK'i on_publish'te GERÇEKTEN
+        # geldiğinde ilgili outbox satırını (OutboxWorker'ın geçirdiği callback
+        # üzerinden) "gönderildi" işaretlemek için kullanılır - yerel client.publish()
+        # çağrısının başarıyla kuyruğa alınması (eski davranış) YETERLİ DEĞİL,
+        # broker'ın mesajı fiilen aldığını onaylaması gerekir.
+        #
+        # Kayıt zamanı tutuluyor çünkü: broker bir mid için PUBACK'i hiç göndermezse
+        # (anormal/sürekli bozuk bağlantı - mesajın kendisi outbox'ta zaten her
+        # tick'te YENİ bir mid ile yeniden denenir) bu harita sınırsız büyürdü -
+        # _prune_stale_pending_acks her yeni kayıtta eskileri süpürür.
+        self._pending_acks: dict[int, tuple[float, Callable[[], None]]] = {}
 
         if not settings.enabled:
             logger.info("MQTT publisher devre dışı (mqtt.enabled=false).")
             return
 
         self._client = client if client is not None else self._connect()
+        if self._client is not None:
+            # _connect() içinde değil burada: test'lerin enjekte ettiği client
+            # (constructor'a client=... geçirilen) _connect()'i hiç çağırmıyor,
+            # on_connect için zaten izlenen desenle aynı (bkz. enable_startup_snapshot).
+            self._client.on_publish = self._on_publish
 
     def _connect(self):
         try:
@@ -138,6 +161,32 @@ class MqttPublisher:
     def _on_connect(self, client, userdata, connect_flags, reason_code, properties=None) -> None:
         if reason_code == 0:
             self._send_snapshot()
+
+    def _on_publish(self, client, userdata, mid, reason_code=None, properties=None) -> None:
+        """OI-O / GAP #15-C7: broker'ın bu mid için PUBACK'i (QoS 1) gönderdiği
+        an - paho'nun network thread'inde çalışır. publish_slot_changed'in
+        kaydettiği on_ack callback'i burada, GERÇEK teslim onayı geldiğinde
+        tetiklenir (publish() çağrısının yerel kuyruğa alınma anında DEĞİL)."""
+        with self._lock:
+            entry = self._pending_acks.pop(mid, None)
+        if entry is not None:
+            _registered_at, on_ack = entry
+            on_ack()
+
+    _PENDING_ACK_MAX_AGE_SECONDS = 300
+
+    def _prune_stale_pending_acks(self, now: float) -> None:
+        """OI-O / GAP #15-C7: broker bir mid için PUBACK'i hiç göndermezse
+        (ör. bağlantı sessizce bozulmuş) o kayıt _pending_acks'te sonsuza kadar
+        kalırdı - mesajın kendisi outbox tarafında zaten her tick'te YENİ bir
+        mid ile yeniden deneniyor, bu eski kayıt artık hiçbir işe yaramıyor.
+        Çağıran bu metodu kilit ALTINDA çağırmalı (bkz. publish_slot_changed)."""
+        stale_mids = [
+            mid for mid, (registered_at, _) in self._pending_acks.items()
+            if now - registered_at > self._PENDING_ACK_MAX_AGE_SECONDS
+        ]
+        for mid in stale_mids:
+            del self._pending_acks[mid]
 
     def _send_snapshot(self) -> None:
         if self._snapshot_provider is None:
@@ -250,6 +299,7 @@ class MqttPublisher:
         version: int,
         confidence: Optional[float] = None,
         epoch: Optional[int] = None,
+        on_ack: Optional[Callable[[], None]] = None,
     ) -> bool:
         """ADR-001 delta kanalı - OutboxWorker'ın tek giriş noktası (normal
         akışın tamamı buradan geçer). publish_raw (tam snapshot) ile aynı
@@ -261,7 +311,13 @@ class MqttPublisher:
         (varsayılan None), eski çağrı yerleri/testler etkilenmez.
 
         confidence: GAP #20/ADR-012 (ön-koşul) - opsiyonel, verilmezse
-        payload'a hiç eklenmez (bkz. modül docstring'i)."""
+        payload'a hiç eklenmez (bkz. modül docstring'i).
+
+        on_ack: OI-O / GAP #15-C7 - verilirse, broker bu mesaj için PUBACK
+        gönderdiğinde (_on_publish, GERÇEK teslim onayı) çağrılır - dönüş
+        değeri True olsa da (yerel kuyruğa başarıyla alındı anlamına gelir)
+        on_ack o anda ÇAĞRILMAZ. mid bilinmiyorsa (sahte/eksik client, testler)
+        hemen çağrılır - eski senkron davranışla geriye uyumluluk için."""
         if self._client is None or not self._client.is_connected():
             return False
 
@@ -277,12 +333,33 @@ class MqttPublisher:
         if confidence is not None:
             body_dict["confidence"] = confidence
         body = json.dumps(body_dict)
+        ack_now = False
         try:
-            info = self._client.publish(topic, body, qos=self._settings.qos)
-            if info is not None and getattr(info, "rc", 0) != 0:
-                logger.error("MQTT slot-changed publish başarısız (topic=%s, rc=%s)", topic, info.rc)
-                return False
+            # publish() ve _pending_acks kaydı AYNI kilit altında - _on_publish de
+            # aynı kilidi tuttuğu için (bkz. _on_publish), broker'ın PUBACK'i publish()
+            # döner dönmez (ör. loopback broker'da) gelse bile, kayıt tamamlanmadan
+            # _on_publish bu mid'i işleyemez. Kilit publish()'ten SONRAYA alınsaydı,
+            # publish() ile kayıt arasındaki o kısa aralıkta gelen bir PUBACK mid'i
+            # haritada bulamaz, on_ack sessizce kaybolurdu (satır kaybolmaz - bir
+            # sonraki tick'te yeniden denenir - ama gereksiz bir duplicate gönderime
+            # yol açardı).
+            with self._lock:
+                info = self._client.publish(topic, body, qos=self._settings.qos)
+                if info is not None and getattr(info, "rc", 0) != 0:
+                    logger.error("MQTT slot-changed publish başarısız (topic=%s, rc=%s)", topic, info.rc)
+                    return False
+                if on_ack is not None:
+                    mid = getattr(info, "mid", None)
+                    if mid is None:
+                        ack_now = True
+                    else:
+                        now = time.time()
+                        self._prune_stale_pending_acks(now)
+                        self._pending_acks[mid] = (now, on_ack)
         except Exception as e:
             logger.error("MQTT slot-changed publish başarısız (topic=%s): %s", topic, e)
             return False
+
+        if ack_now:
+            on_ack()
         return True
