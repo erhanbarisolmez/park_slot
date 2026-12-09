@@ -29,7 +29,7 @@ BU listedir).
 | 7 | PR-F | Audit kolonları (`updatedAt`/`updatedBy`) User/ParkInfo + manager-atama endpoint'i | Yok | **Açık** |
 | 8 | PR-E | Kafka/Redis/MQTT transport auth (SASL/TLS, requirepass, mTLS/ACL) | Dışarı açılmadan ÖNCE zorunlu | **Açık** |
 | 9 | PR-J | Kafka RF=1→3 (PR #22'yi runbook'u izleyerek merge et) | Ayrı bakım penceresi | **TAMAMLANDI (2026-12-09)** — PR #22 merge edildi, runbook'un "Yol 1" adımlarıyla deploy edildi; deploy sırasında bulunan 2 ek sorun (port çakışması + `default.replication.factor`) PR #37'de düzeltildi. `kafka-topics --describe` RF=3/ISR=1,2,3 doğrulandı. |
-| 10 | PR-K | MQTT tek-aktif-bridge lease (GAP#15) | PR-J'den sonra, `replicas>1`'den önce zorunlu | **Açık** |
+| 10 | PR-K | MQTT tek-aktif-bridge lease (GAP#15) | PR-J'den sonra, `replicas>1`'den önce zorunlu | **Açık — 2026-12-09'da 3 alternatif (EMQX/HiveMQ native bridge, Kafka Connect MQTT source connector, mevcut ADR-014 alt-karar 3/Postgres lease) web araştırmasıyla karşılaştırıldı. Öneri: mevcut Postgres lease tasarımı (D) — diğer ikisi lisans kısıtlı (HiveMQ tamamen Enterprise, EMQX HA'da ücretli) ve her ikisi de backend'in `parkInfoId` DB-lookup'ını kaybediyor. Karar/uygulama onayı bekliyor.** |
 | 11 | PR-I | GAP#23 ödeme/kilit idempotency-key + unique constraint | Yok | **Açık** |
 | 12 | PR-L | Backend rollback runbook + zamanlanmış Postgres backup + Redis eviction policy | Yok | **Açık** |
 | 13 | PR-M | GAP#25 füzyon→occupancy bağlantısı | Soru 2 CEVAPLANDI (aşağıda) — ürün kararı: evet, bağlanmalı | **Açık (uygulama bekliyor, karar netleşti)** |
@@ -39,6 +39,9 @@ BU listedir).
 | 17 | — | **(YENİ, 2026-12-09) C3:** backend dokümanları (`README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md`) topic'i `cameraDetection.v0` diye anıyor, gerçek kod/config `v1` kullanıyor. | Yok | **Çözüldü (2026-12-09)** — selfpark-backend PR #38 ile düzeltildi (4 dosya, topic adı + DLQ adı + naming-convention tablosu), merge edildi. |
 | 18 | — | **(YENİ, 2026-12-09) C4:** park_slot'un `Settings`'inde (`src/park_slot/settings.py:117-127`) `mqtt.*` alanları için env var override yok — broker adresi/port/auth sadece YAML'dan değiştirilebiliyor, k8s'te per-environment config için kısıtlama. | Yok | **Açık — küçük, `CONNECTIVITY_STATUS_REPORT_2026-12-09.md`'de bulundu** |
 | 19 | — | **(YENİ, 2026-12-09) C5:** MQTT bağlantı durumu (`is_connected()`) hiçbir yerde `/health`/`/metrics`'e yansımıyor; `Outbox.pending_count()` (`outbox.py:164-168`) tanımlı ama hiçbir çağıran yok. | Yok | **Açık — küçük, `CONNECTIVITY_STATUS_REPORT_2026-12-09.md`'de bulundu** |
+| 20 | — | **(YENİ, 2026-12-09 ikinci tur) C6 — kritik:** Backend'in MQTT bağlantısı `cleanSession=true` (`MqttConnectionConfig.java:40`) — PR#34'ün (C1) "ack'i Kafka publish başarısına bağla" korumasını taşıma katmanında deliyor: backend çöker/kopersa, ack'si bekletilmiş bir mesaj broker tarafından yeniden teslim edilmiyor (kalıcı oturum yok). | C1/PR#34 ile aynı hata sınıfı | **Açık — öncelik/kapsam kararı bekliyor (PR-C ile birleştirilsin mi, ayrı mı?)** |
+| 21 | — | **(YENİ, 2026-12-09 ikinci tur) C7:** Edge, MQTT PUBACK'ini beklemeden (`mqtt_publisher.py:208-243,265-288`, sadece yerel `rc==0` kontrolü) outbox satırını "gönderildi" işaretliyor (`outbox.py:282-316`) — cihaz gerçek teslimden önce güç/ağ kaybederse mesaj kalıcı olarak kaybolabilir (sadece 300s periyodik snapshot ile telafi). | C6 ile aynı kayıp zincirinin edge tarafı | **Açık — öncelik/kapsam kararı bekliyor** |
+| 22 | — | **(YENİ, 2026-12-09 ikinci tur) C8:** `ParkInfoController`'ın capacity/park-bilgisi düzenlemeleri `occupancy_version`'ı artırıyor ama `onParkInfoChanged` → `tryRefresh(..., wsDestination=null)` ile çağrıldığından WS'e hiç yayın gitmiyor (sadece cache güncelleniyor) — diğer 4 yazım yolunun tersine. Kendi kendini iyileştiriyor (sonraki slot olayı "gap" sanılıp resync tetikler) ama capacity değişikliği sonrası hiç slot olayı gelmezse client reconnect'e kadar öğrenmiyor. | Yok | **Açık — küçük bir kod değişikliğiyle düzeltilsin mi yoksa dokümante edilsin mi, karar bekliyor** |
 
 ### PR-B zamanlaması — ÇÖZÜLDÜ (2026-12-09, kullanıcıya doğrudan soruldu)
 
@@ -69,6 +72,31 @@ cevaplandı: Kafka/Redis/geliştirme işi bitene kadar PR-B beklesin** —
 
 ---
 
+## 2b. Açık sorular — 2026-12-09 ikinci tur, HENÜZ CEVAPLANMADI
+
+1. **GAP#15 (PR-K) köprü mimarisi** → öneri D (Postgres lease, satır 10) —
+   uygulamaya geçilsin mi?
+2. **Misafir (girişsiz) WS erişimi** → REST'in `permitAll` listesi ile WS'in
+   JWT-zorunlu kuralı arasındaki asimetri kasıtlı görünmüyor. 3 seçenek:
+   (i) anonim CONNECT + kısıtlı SUBSCRIBE + rate-limit, (ii) REST'i de
+   kapatmak, (iii) mevcut durumu bilinçli kabul etmek. Hangisi?
+3. **C6 (satır 20, `cleanSession=true`) önceliği** → PR-C ile birleştirilsin
+   mi, ayrı bir madde mi, hangi öncelikte?
+4. **C8 (satır 22, ParkInfo capacity-WS boşluğu)** → küçük bir kod
+   değişikliğiyle düzeltilsin mi yoksa şimdilik dokümante edilsin mi?
+5. **Uçtan uca gecikme SLO hedefi** → önerilen p95 &lt;8s kabul mü, farklı
+   bir sayı mı? (bugünkü koddan ölçülemez, bu bir hedef — bkz. C6/C7'nin
+   çözümü + edge-time'ın tele taşınması önkoşul.)
+6. **Twilio/Iyzico anahtar yenileme tarihi** → PR-A'nın içine JWT ile
+   birlikte gömülü, ayrı/tarihli bir satır yok. Tarih kullanıcı tarafından
+   mı verilecek, yoksa genel "kullanıcı aksiyonu bekliyor" olarak mı kalsın?
+
+Kaynak: `selfpark-backend-v0-main/docs/CONNECTIVITY_STATUS_REPORT_2026-12-09.md`
+§7 ve canlı sayfa https://claude.ai/artifact/FbqdmikV4hFJAeB6DvgCTx §7
+("Bekleyen kararlar").
+
+---
+
 ## 3. Zaten çözülmüş / kapanmış maddeler (bir daha SORULMASIN)
 
 - Edge NTP/clock-skew sağlık kontrolü — `park_slot/src/park_slot/services/ntp_check.py`, fail-safe pause mekanizması var.
@@ -94,6 +122,10 @@ cevaplandı: Kafka/Redis/geliştirme işi bitene kadar PR-B beklesin** —
 4. NAMING_CONVENTIONS.md'nin örnek metriği (`ws_fanout_redis_publish_failed_total`) kodda yoktu — **düzeltildi** (bu PR).
 5. Görevin kendi varsayımı ("ANPR/KVKK muhtemelen non-issue") kodla çelişiyordu (gerçek plaka+kullanıcı verisi saklanıyor) — **sahiplik netleşti** (bkz. bölüm 2, soru 4), teknik envanter dokümanı (PR-N) hâlâ yazılmadı.
 6. **(YENİ, 2026-12-09) C3 — backend dokümanları `cameraDetection.v0` diyor, kod `v1` kullanıyor:** `README.md:185,240`, `ARCHITECTURE.md:39,535,600,602`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md:764,1498` hâlâ `v0` referanslıydı; gerçek kod/config (`application.yml:252`, `TopicKey.java`, `CameraDetectionEventConverter.java:25`, tüm testler) `v1` kullanıyor — **düzeltildi (selfpark-backend PR #38, 2026-12-09, merge edildi)**.
+7. **(YENİ, 2026-12-09 ikinci tur) ADR-014 alt-karar 1 / GAP#8 ve ADR-016 / GAP#24'ün bayat "henüz uygulanmadı"/"merge edilmedi" başlıkları:** PR#22 ve PR#32 gerçekte merge+deploy edilmişti ama `ADR_DOCUMENTS.md` ve `ARCHITECTURE_GAP_ANALYSIS.md`'deki durum notları bunu yansıtmıyordu (2026-12-08'deki PR-H hijyen turu, PR#32 merge olmadan ÖNCE çalışmıştı, geri dönüp düzeltilmemişti) — **bu PR'da düzeltildi**.
+8. **(YENİ, 2026-12-09 ikinci tur) `IMPLEMENTATION_ROADMAP.md:36` yanıltıcı "prod'a dağıtıldı (CI→ghcr→ArgoCD)" iddiası:** backend hiçbir zaman gerçek bir ArgoCD/k8s production'a gitmedi, her zaman `docker compose up -d --build` — aynı dosyanın 67. satırı bunu doğru söylüyor, dosya kendi içinde çelişiyordu — **bu PR'da düzeltildi**.
+9. **(YENİ, 2026-12-09 ikinci tur) `ParkOccupancyDTO.java` javadoc'u** hâlâ eski wall-clock tasarımını anlatıyordu (gerçek tasarım: DB-persisted sayaç, ADR-016/PR#32) — **düzeltildi (selfpark-backend PR #41, yorum-only)**.
+10. **İsim çakışması uyarısı (düzeltilmedi, sadece not):** Bu dosyanın "PR-C" etiketi (satır 25, DLQ race) ile Kasım ayındaki tamamen farklı, zaten merge olmuş "PR (c): enforce geçişi + JSONB kaldırma" (selfpark-backend #6, epoch/seq serisi) aynı harfi paylaşıyor — karışıklık riski, gelecekte yeniden adlandırma düşünülebilir.
 
 ---
 
@@ -113,3 +145,15 @@ incelemesi + canlı sistem doğrulamasıyla ayrıca tarandı — tam rapor
 (PR #40). Sonuç: PR-E'nin kapsadığı 3 alt-madde (Kafka/Redis/MQTT auth-TLS
 yokluğu) ve PR-L (Redis eviction policy) somut kanıtla yeniden doğrulandı,
 değişmemiş; C4/C5 yeni bulundu (satır 18-19).
+
+**2026-12-09 ikinci tur (aynı gün, kullanıcının 9 soru başlıklı görevi):**
+5 paralel kod incelemesi (biri web araştırmalı) ile backend MQTT ack/kayıp
+zinciri, GAP#15 köprü alternatifleri, edge LWT/gecikme, mobil sözleşme
+`occupancy_version` denetimi, Kafka RF=3/Redis bellek düzeltmesi, güvenlik
+PR durumu (PR-A/B/C hiçbiri gerçek PR değil, `application.yml:366`'da
+git'e commit edilmiş JWT secret default'u bulundu) ve doküman tutarlılığı
+yanıtlandı. Tam rapor:
+`selfpark-backend-v0-main/docs/CONNECTIVITY_STATUS_REPORT_2026-12-09.md` §7
+(PR #41) ve canlı sayfa https://claude.ai/artifact/FbqdmikV4hFJAeB6DvgCTx.
+Yeni bulgular C6/C7/C8 (satır 20-22) ve §2b'deki 6 açık soru bu turdan geldi;
+ADR/GAP doküman düzeltmeleri bölüm 4, madde 7-9'da.
