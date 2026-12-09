@@ -37,6 +37,8 @@ BU listedir).
 | 15 | — | **(YENİ, 2026-12-08) C1:** `CameraDetectionMqttHandler`/`CameraSlotChangedMqttHandler` Kafka'ya async publish ediyor ama `CompletableFuture`'ı beklemiyor — MQTT ack, Kafka send-success'e bağlı değil → publish başarısız olursa mesaj sessizce kaybolabiliyor. Öneri: PR-C (DLQ ack-önce/publish-sonra race) ile birleştirilip tek PR'da çözülmeli. | PR-C ile aynı hata sınıfı, aynı PR'da ele alınmalı | **Çözüldü ve canlıya deploy edildi (2026-12-09) — selfpark-backend PR #34 (`fix/c1-mqtt-ack-kafka-publish-confirm`), merge edildi + `docker compose up -d --build` ile deploy edildi, `/actuator/health` → `UP` doğrulandı. Manuel MQTT ack artık Kafka publish'in `CompletableFuture` sonucuna bağlı (16/16 yeni test geçti).** |
 | 16 | — | **(YENİ, 2026-12-08) C2:** Schema Registry compatibility modu hiçbir yerde explicit set edilmemiş, Confluent'ın örtük BACKWARD varsayılanına bağımlı. | Yok | **Açık — küçük, öncelik sırasına eklenmedi. 2026-12-09'da kodla yeniden doğrulandı (tam repo taraması), hâlâ geçerli.** |
 | 17 | — | **(YENİ, 2026-12-09) C3:** backend dokümanları (`README.md`, `ARCHITECTURE.md`, `docs/camera/README.md`, `docs/kafka/kafka-architecture-guide.md`) topic'i `cameraDetection.v0` diye anıyor, gerçek kod/config `v1` kullanıyor. | Yok | **Çözüldü (2026-12-09)** — selfpark-backend PR #38 ile düzeltildi (4 dosya, topic adı + DLQ adı + naming-convention tablosu), merge edildi. |
+| 18 | — | **(YENİ, 2026-12-09) C4:** park_slot'un `Settings`'inde (`src/park_slot/settings.py:117-127`) `mqtt.*` alanları için env var override yok — broker adresi/port/auth sadece YAML'dan değiştirilebiliyor, k8s'te per-environment config için kısıtlama. | Yok | **Açık — küçük, `CONNECTIVITY_STATUS_REPORT_2026-12-09.md`'de bulundu** |
+| 19 | — | **(YENİ, 2026-12-09) C5:** MQTT bağlantı durumu (`is_connected()`) hiçbir yerde `/health`/`/metrics`'e yansımıyor; `Outbox.pending_count()` (`outbox.py:164-168`) tanımlı ama hiçbir çağıran yok. | Yok | **Açık — küçük, `CONNECTIVITY_STATUS_REPORT_2026-12-09.md`'de bulundu** |
 
 ### PR-B zamanlaması — ÇÖZÜLDÜ (2026-12-09, kullanıcıya doğrudan soruldu)
 
@@ -103,3 +105,11 @@ Bu dosyanın tam gerekçesi/kanıtları (file:line) için 2026-12-08 tarihli otu
 tüketim sorusu, 2 paralel Explore agent'ıyla (biri backend, biri park_slot
 kod sapması kontrolü) hedefli olarak yeniden doğrulandı — yeni bulgular bu
 dosyaya ve `CURRENT_STATE.md`'ye işlendi, `selfpark-backend-v0-main/docs/STATUS_REPORT_2026-12-08.md`'ye de ayrı bir güncelleme bloğu eklendi (PR #36).
+
+**2026-12-09 bağlantı turu:** park_slot (edge MQTT), Kafka, Redis ve
+WebSocket/STOMP istemcilerinin bağlantı/dayanıklılık durumu 4 paralel kod
+incelemesi + canlı sistem doğrulamasıyla ayrıca tarandı — tam rapor
+`selfpark-backend-v0-main/docs/CONNECTIVITY_STATUS_REPORT_2026-12-09.md`
+(PR #40). Sonuç: PR-E'nin kapsadığı 3 alt-madde (Kafka/Redis/MQTT auth-TLS
+yokluğu) ve PR-L (Redis eviction policy) somut kanıtla yeniden doğrulandı,
+değişmemiş; C4/C5 yeni bulundu (satır 18-19).
