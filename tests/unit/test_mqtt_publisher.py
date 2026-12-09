@@ -287,6 +287,32 @@ def test_publish_slot_changed_on_ack_not_triggered_by_unrelated_puback():
     assert acked == [2, 1]
 
 
+def test_publish_slot_changed_prunes_pending_acks_older_than_max_age():
+    """OI-O / GAP #15-C7 review bulgusu: broker bir mid için PUBACK'i hiç
+    göndermezse _pending_acks sınırsız büyürdü - her yeni kayıtta eskiler
+    (>5dk) süpürülür, bu durumda gecikmiş bir PUBACK gelse de artık hiçbir
+    şeyi tetiklemez (mesajın kendisi outbox'ta zaten yeni bir mid'le
+    yeniden deneniyor olurdu)."""
+    client = FakeMqttClient()
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+    acked = []
+
+    publisher.publish_slot_changed(1, "EMPTY", "OCCUPIED", 3, on_ack=lambda: acked.append(1))
+    stale_registered_at, stale_on_ack = publisher._pending_acks[1]
+    publisher._pending_acks[1] = (stale_registered_at - 301, stale_on_ack)
+
+    publisher.publish_slot_changed(2, "EMPTY", "OCCUPIED", 1, on_ack=lambda: acked.append(2))
+
+    assert 1 not in publisher._pending_acks
+    assert 2 in publisher._pending_acks
+
+    client.simulate_puback(mid=1)
+    assert acked == []  # süpürülmüştü, geciken PUBACK artık hiçbir şey tetiklemiyor
+
+    client.simulate_puback(mid=2)
+    assert acked == [2]
+
+
 def test_enable_startup_snapshot_sends_immediately_when_already_connected():
     """Client enable_startup_snapshot çağrıldığında zaten bağlıysa (paho'nun
     connect_async'i bu çağrıdan önce tamamlanmış), on_connect bir daha

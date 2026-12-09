@@ -77,13 +77,18 @@ class MqttPublisher:
         self._client = None
         self._snapshot_provider: Optional[Callable[[], dict]] = None
         self._snapshot_epoch: Optional[int] = None
-        # OI-O / GAP #15-C7: mid -> on_ack eşlemesi. publish_slot_changed'in
+        # OI-O / GAP #15-C7: mid -> (kayıt_zamanı, on_ack) eşlemesi. publish_slot_changed'in
         # döndürdüğü MQTTMessageInfo.mid, broker PUBACK'i on_publish'te GERÇEKTEN
         # geldiğinde ilgili outbox satırını (OutboxWorker'ın geçirdiği callback
         # üzerinden) "gönderildi" işaretlemek için kullanılır - yerel client.publish()
         # çağrısının başarıyla kuyruğa alınması (eski davranış) YETERLİ DEĞİL,
         # broker'ın mesajı fiilen aldığını onaylaması gerekir.
-        self._pending_acks: dict[int, Callable[[], None]] = {}
+        #
+        # Kayıt zamanı tutuluyor çünkü: broker bir mid için PUBACK'i hiç göndermezse
+        # (anormal/sürekli bozuk bağlantı - mesajın kendisi outbox'ta zaten her
+        # tick'te YENİ bir mid ile yeniden denenir) bu harita sınırsız büyürdü -
+        # _prune_stale_pending_acks her yeni kayıtta eskileri süpürür.
+        self._pending_acks: dict[int, tuple[float, Callable[[], None]]] = {}
 
         if not settings.enabled:
             logger.info("MQTT publisher devre dışı (mqtt.enabled=false).")
@@ -163,9 +168,25 @@ class MqttPublisher:
         kaydettiği on_ack callback'i burada, GERÇEK teslim onayı geldiğinde
         tetiklenir (publish() çağrısının yerel kuyruğa alınma anında DEĞİL)."""
         with self._lock:
-            on_ack = self._pending_acks.pop(mid, None)
-        if on_ack is not None:
+            entry = self._pending_acks.pop(mid, None)
+        if entry is not None:
+            _registered_at, on_ack = entry
             on_ack()
+
+    _PENDING_ACK_MAX_AGE_SECONDS = 300
+
+    def _prune_stale_pending_acks(self, now: float) -> None:
+        """OI-O / GAP #15-C7: broker bir mid için PUBACK'i hiç göndermezse
+        (ör. bağlantı sessizce bozulmuş) o kayıt _pending_acks'te sonsuza kadar
+        kalırdı - mesajın kendisi outbox tarafında zaten her tick'te YENİ bir
+        mid ile yeniden deneniyor, bu eski kayıt artık hiçbir işe yaramıyor.
+        Çağıran bu metodu kilit ALTINDA çağırmalı (bkz. publish_slot_changed)."""
+        stale_mids = [
+            mid for mid, (registered_at, _) in self._pending_acks.items()
+            if now - registered_at > self._PENDING_ACK_MAX_AGE_SECONDS
+        ]
+        for mid in stale_mids:
+            del self._pending_acks[mid]
 
     def _send_snapshot(self) -> None:
         if self._snapshot_provider is None:
@@ -332,7 +353,9 @@ class MqttPublisher:
                     if mid is None:
                         ack_now = True
                     else:
-                        self._pending_acks[mid] = on_ack
+                        now = time.time()
+                        self._prune_stale_pending_acks(now)
+                        self._pending_acks[mid] = (now, on_ack)
         except Exception as e:
             logger.error("MQTT slot-changed publish başarısız (topic=%s): %s", topic, e)
             return False
