@@ -71,6 +71,11 @@ class MqttConfig(BaseModel):
     broker_port: int = 1883
     camera_code: str = ""
     qos: int = 1
+    # OI-E: mosquitto artık anonim bağlantı kabul etmiyor (allow_anonymous false) -
+    # config/*.yaml'da ${VAR} yer tutucusu olarak yazılır, gerçek değer .env/k8s
+    # Secret'tan load_settings() tarafından çözülür (bkz. o fonksiyonun docstring'i).
+    username: str = ""
+    password: str = ""
 
 
 class OccupancyConfig(BaseModel):
@@ -141,6 +146,15 @@ def load_settings(config_path: Path | None = None) -> Settings:
         source_url = data.get("capture", {}).get("source_url")
         if source_url:
             data["capture"]["source_url"] = resolve_env_placeholders(source_url)
+
+        # OI-E: mqtt.username/password da aynı yer tutucu mekanizmasıyla
+        # çözülür - mosquitto artık anonim bağlantı kabul etmiyor, bu yüzden
+        # gerçek kullanıcı adı/şifre config/*.yaml'a YAZILAMAZ (git'e commitlenir).
+        mqtt_section = data.get("mqtt", {})
+        for key in ("username", "password"):
+            value = mqtt_section.get(key)
+            if value:
+                mqtt_section[key] = resolve_env_placeholders(value)
 
         return Settings(**data)
 

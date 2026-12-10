@@ -1,5 +1,7 @@
 """MqttPublisher birim testleri - gerçek broker gerekmez, sahte client enjekte edilir."""
 
+from unittest.mock import patch
+
 from park_slot.annotation.schema import ParkingStatus, SlotState, SlotStatus
 from park_slot.services.mqtt_publisher import MqttPublisher
 from park_slot.settings import MqttConfig
@@ -484,3 +486,28 @@ def test_publish_raw_omits_confidences_key_when_not_given():
     import json
     body = json.loads(client.published[0][1])
     assert "confidences" not in body
+
+
+def test_connect_sets_username_pw_when_configured():
+    """OI-E: mosquitto artık anonim bağlantı kabul etmiyor - username verilmişse
+    paho client'a username_pw_set ile aktarılmalı, connect_async'ten ÖNCE."""
+    settings = MqttConfig(
+        enabled=True, broker_host="localhost", broker_port=1883,
+        camera_code="CAM-001", qos=1, username="camuser", password="campass",
+    )
+    with patch("paho.mqtt.client.Client") as mock_client_cls:
+        fake_client = mock_client_cls.return_value
+        MqttPublisher(settings, camera_id="cam1", state_store=None)
+
+    fake_client.username_pw_set.assert_called_once_with("camuser", "campass")
+    fake_client.connect_async.assert_called_once_with("localhost", 1883)
+
+
+def test_connect_skips_username_pw_when_not_configured():
+    """Geriye dönük uyumluluk: username boşsa (lokal/eski broker) credential
+    hiç gönderilmemeli."""
+    with patch("paho.mqtt.client.Client") as mock_client_cls:
+        fake_client = mock_client_cls.return_value
+        MqttPublisher(make_settings(), camera_id="cam1", state_store=None)
+
+    fake_client.username_pw_set.assert_not_called()

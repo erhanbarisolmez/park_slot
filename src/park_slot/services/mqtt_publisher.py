@@ -109,6 +109,10 @@ class MqttPublisher:
                 mqtt.CallbackAPIVersion.VERSION2,
                 client_id=f"park_slot_{self._camera_id}_pub",
             )
+            # OI-E: mosquitto artık anonim bağlantı kabul etmiyor (allow_anonymous
+            # false) - username boşsa (örn. lokal/eski broker) credential gönderilmez.
+            if self._settings.username:
+                client.username_pw_set(self._settings.username, self._settings.password)
             client.connect_async(self._settings.broker_host, self._settings.broker_port)
             # loop_start() kalıcı bir arka plan network thread'i açar - bu,
             # CPU_LIMIT'e pinlenmemiş bir thread eklemek demektir.

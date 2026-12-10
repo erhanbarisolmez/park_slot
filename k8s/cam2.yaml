@@ -37,6 +37,19 @@ spec:
                 resourceFieldRef:
                   resource: limits.cpu
                   divisor: "1"
+            # OI-E: mosquitto artık anonim bağlantı kabul etmiyor - bu Secret'ın
+            # selfpark-backend'in mosquitto/backend MQTT client'ıyla AYNI
+            # değerlerle önceden oluşturulmuş olması gerekir (bkz. OPEN_ITEMS.md).
+            - name: MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: park-slot-mqtt-credentials
+                  key: username
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: park-slot-mqtt-credentials
+                  key: password
           resources:
             requests:
               cpu: "250m"
