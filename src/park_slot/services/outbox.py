@@ -26,6 +26,10 @@ class Outbox:
     def __init__(self, db_path: str, clock: Callable[[], float] = time.time):
         self._clock = clock
         self._lock = threading.Lock()
+        # OI-Q: record_change() bu event'i set eder; OutboxWorker bunu
+        # bekleyerek 5s'lik polling penceresini değişiklik anında kırar
+        # (polling yedek mekanizma olarak kalıyor, bkz. OutboxWorker._run).
+        self.change_event = threading.Event()
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -153,6 +157,7 @@ class Outbox:
                     "created_at, sent_at, attempt_count) VALUES (?, ?, ?, ?, ?, ?, NULL, 0)",
                     (slot_id, status, prev_status, next_seq, confidence, now),
                 )
+            self.change_event.set()
 
     def on_slot_change(self, state: SlotState) -> None:
         """StateStore.on_change callback'i."""
@@ -373,13 +378,31 @@ class OutboxWorker:
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop_event.set()
+        # OI-Q: döngü artık change_event üzerinde bekliyor (bkz. _run) - onu da
+        # set etmezsek stop() en fazla poll_interval kadar gecikebilirdi.
+        self._outbox.change_event.set()
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 
     def _run(self) -> None:
-        tick = 0
+        # OI-Q: tick%N yerine gerçek geçen süreye (monotonic) göre tetikleme -
+        # change_event ile erken uyanma artık tick sayısını poll_interval'den
+        # bağımsızlaştırdığı için tick%N ile sayım, ntp/purge/snapshot'ı asıl
+        # niyet edilenden (saniye bazlı aralık) çok daha sık tetikler hale
+        # gelirdi. _every_n_ticks alanları geriye dönük uyumluluk için
+        # tutuluyor, sadece saniyeye çevrilip burada kullanılıyor.
+        ntp_check_interval = self._ntp_check_every_n_ticks * self._poll_interval
+        purge_interval = self._purge_every_n_ticks * self._poll_interval
+        snapshot_interval = self._snapshot_every_n_ticks * self._poll_interval
+        last_ntp_check_at = 0.0
+        last_purge_at = 0.0
+        last_snapshot_at = 0.0
+
         while not self._stop_event.is_set():
-            if tick % self._ntp_check_every_n_ticks == 0:
+            now = time.monotonic()
+
+            if now - last_ntp_check_at >= ntp_check_interval:
+                last_ntp_check_at = now
                 try:
                     self._publishing_paused = not self._ntp_check_fn(
                         self._ntp_server, self._ntp_drift_threshold_seconds
@@ -393,17 +416,26 @@ class OutboxWorker:
             except Exception as e:
                 logger.error("Outbox flush hatası: %s", e)
 
-            tick += 1
-            if tick % self._purge_every_n_ticks == 0:
+            if now - last_purge_at >= purge_interval:
+                last_purge_at = now
                 try:
                     self._outbox.purge_sent_older_than(self._retention_days)
                 except Exception as e:
                     logger.error("Outbox temizliği başarısız: %s", e)
 
-            if tick % self._snapshot_every_n_ticks == 0:
+            if now - last_snapshot_at >= snapshot_interval:
+                last_snapshot_at = now
                 try:
                     self.snapshot_once()
                 except Exception as e:
                     logger.error("Periyodik snapshot hatası: %s", e)
 
-            self._stop_event.wait(self._poll_interval)
+            # OI-Q: artık self._stop_event değil, outbox.change_event üzerinde
+            # bekleniyor - record_change() bunu set ederek bir slot
+            # değişikliğinde flush_once()'ı anında (poll_interval'i beklemeden)
+            # tetikler. stop() de aynı event'i set ettiği için (bkz. stop())
+            # durdurma gecikmesi eklenmedi. Polling TAMAMEN kalkmadı: event hiç
+            # set edilmese de timeout dolunca normal şekilde devam eder (yedek
+            # mekanizma, bkz. OPEN_ITEMS OI-Q).
+            self._outbox.change_event.wait(timeout=self._poll_interval)
+            self._outbox.change_event.clear()
