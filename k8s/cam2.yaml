@@ -26,7 +26,7 @@ spec:
         hardware: highmem
       containers:
         - name: park-slot
-          image: ghcr.io/erhanbarisolmez/park_slot:e7e604a3e3a8267d7d04d6d9f923e230e3c789e6
+          image: ghcr.io/erhanbarisolmez/park_slot:ba4a84b160c7c83db5d1338b650f9becf90ee530
           imagePullPolicy: Always
           args: ["--config", "config/cam2.yaml", "--slots", "config/slots/cam2.json"]
           ports:
