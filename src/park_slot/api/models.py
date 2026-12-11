@@ -24,6 +24,10 @@ class HealthResponse(BaseModel):
     detected_vehicle_count: int | None = None
     # Hangi checkpoint/ONNX dosyası çalışıyor - bkz. InferenceEngine.model_version
     model_version: str | None = None
+    # C5: bilgi amaçlı alanlar - mqtt.enabled=false ya da henüz hiç kurulmamışsa
+    # null, status/HTTP durum koduna dahil EDİLMEZ (unhealthy sinyali değildir)
+    mqtt_connected: bool | None = None
+    outbox_pending_count: int | None = None
 
 
 class StatusResponse(BaseModel):

@@ -203,6 +203,12 @@ class MqttPublisher:
             "Bağlantı snapshot'ı gönderildi: %d slot (ok=%s)", len(full_state), sent,
         )
 
+    def is_connected(self) -> bool:
+        """C5: /health ve /metrics'in bilgi amaçlı raporlayabilmesi için - mqtt.enabled=false
+        ya da client henüz kurulmadıysa False döner, aksi halde paho'nun kendi bağlantı
+        durumunu yansıtır."""
+        return self._client is not None and self._client.is_connected()
+
     def on_slot_change(self, _state: SlotState) -> None:
         """StateStore.on_change callback'i. Parametre olarak gelen tek slot
         kullanılmaz - tetiklendiğinde kameranın TAM snapshot'ı yayınlanır.

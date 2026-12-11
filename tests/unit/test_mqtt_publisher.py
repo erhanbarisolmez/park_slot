@@ -68,6 +68,22 @@ def make_settings(enabled: bool = True) -> MqttConfig:
     return MqttConfig(enabled=enabled, broker_host="localhost", broker_port=1883, camera_code="CAM-001", qos=1)
 
 
+def test_is_connected_reflects_client_state():
+    client = FakeMqttClient(connected=True)
+    with patch.object(MqttPublisher, "_connect", return_value=client):
+        publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None)
+
+    assert publisher.is_connected() is True
+    client._connected = False
+    assert publisher.is_connected() is False
+
+
+def test_is_connected_false_when_disabled():
+    publisher = MqttPublisher(make_settings(enabled=False), camera_id="cam1", state_store=None)
+
+    assert publisher.is_connected() is False
+
+
 def test_publish_includes_unknown_slots():
     """UNKNOWN slotlar da payload'a dahil edilmeli - filtrelenmemeli."""
     client = FakeMqttClient()

@@ -167,6 +167,17 @@ class Outbox:
                 "SELECT COUNT(*) FROM outbox WHERE sent_at IS NULL"
             ).fetchone()[0]
 
+    def oldest_pending_age_seconds(self) -> float | None:
+        """C5: en eski gönderilmemiş satırın yaşı (saniye) - hiç bekleyen yoksa None.
+        /metrics'teki outbox_oldest_pending_age_seconds gauge'u için."""
+        with self._lock:
+            oldest_created_at = self._conn.execute(
+                "SELECT MIN(created_at) FROM outbox WHERE sent_at IS NULL"
+            ).fetchone()[0]
+        if oldest_created_at is None:
+            return None
+        return max(0.0, self._clock() - oldest_created_at)
+
     def read_pending(self) -> tuple[dict, Optional[int]]:
         """Tek, atomik okuma: güncel slot_state TAM anlık görüntüsü + o anda
         bekleyen outbox satırlarının en büyük id'si. Bekleyen yoksa ({}, None)

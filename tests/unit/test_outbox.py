@@ -85,6 +85,33 @@ def test_record_change_writes_slot_state_and_outbox(tmp_path):
     assert max_id == 1
 
 
+def test_oldest_pending_age_seconds_is_none_when_nothing_pending(tmp_path):
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+
+    assert outbox.oldest_pending_age_seconds() is None
+
+
+def test_oldest_pending_age_seconds_reflects_elapsed_time(tmp_path):
+    clock = make_clock(step=10.0)
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"), clock=clock)
+
+    outbox.record_change(1, "OCCUPIED", 0.95)
+
+    age = outbox.oldest_pending_age_seconds()
+    assert age is not None
+    assert age > 0
+
+
+def test_oldest_pending_age_seconds_ignores_already_sent_rows(tmp_path):
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+
+    outbox.record_change(1, "OCCUPIED", 0.95)
+    _, max_id = outbox.read_pending()
+    outbox.mark_sent_up_to(max_id)
+
+    assert outbox.oldest_pending_age_seconds() is None
+
+
 def test_record_change_tracks_prev_status_and_version(tmp_path):
     outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
 
