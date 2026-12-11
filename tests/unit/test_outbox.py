@@ -707,7 +707,11 @@ def test_record_change_wakes_worker_immediately_without_waiting_poll_interval(tm
 
     outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
     publisher = FakePublisher(succeed=True)
-    worker = OutboxWorker(outbox, publisher, poll_interval=5.0)
+    # code-review bulgusu: ntp_check_fn verilmezse _run() tick 0'da gerçek
+    # ntplib/pool.ntp.org çağrısı yapar - CI/offline ortamda sessizce
+    # saniyelerce bloke olup testi flaky yapar (diğer start() testleri de
+    # bu yüzden sahte bir fonksiyon geçiriyor, bkz. satır ~578/601).
+    worker = OutboxWorker(outbox, publisher, poll_interval=5.0, ntp_check_fn=lambda *_: True)
 
     worker.start()
     try:
@@ -732,7 +736,7 @@ def test_worker_stop_does_not_wait_for_poll_interval(tmp_path):
 
     outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
     publisher = FakePublisher(succeed=True)
-    worker = OutboxWorker(outbox, publisher, poll_interval=5.0)
+    worker = OutboxWorker(outbox, publisher, poll_interval=5.0, ntp_check_fn=lambda *_: True)
 
     worker.start()
     _time.sleep(0.05)
