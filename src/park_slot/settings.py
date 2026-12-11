@@ -150,11 +150,33 @@ def load_settings(config_path: Path | None = None) -> Settings:
         # OI-E: mqtt.username/password da aynı yer tutucu mekanizmasıyla
         # çözülür - mosquitto artık anonim bağlantı kabul etmiyor, bu yüzden
         # gerçek kullanıcı adı/şifre config/*.yaml'a YAZILAMAZ (git'e commitlenir).
+        # C4: broker_host/broker_port/qos de aynı mekanizmayı kullanabilsin -
+        # önceden sadece username/password kapsanıyordu.
         mqtt_section = data.get("mqtt", {})
-        for key in ("username", "password"):
+        for key in ("username", "password", "broker_host"):
             value = mqtt_section.get(key)
             if value:
                 mqtt_section[key] = resolve_env_placeholders(value)
+
+        for key in ("broker_port", "qos"):
+            value = mqtt_section.get(key)
+            if value is not None and isinstance(value, str):
+                resolved = resolve_env_placeholders(value)
+                try:
+                    mqtt_section[key] = int(resolved)
+                except ValueError:
+                    raise RuntimeError(f"mqtt.{key} env override geçersiz: {resolved!r} bir tam sayı değil")
+
+        qos = mqtt_section.get("qos")
+        if qos is not None and qos < 1:
+            raise RuntimeError(
+                f"mqtt.qos={qos} desteklenmiyor - mark_sent PUBACK/PUBCOMP callback'ine "
+                "dayanıyor (bkz. mqtt_publisher.py _on_publish), QoS>=1 gerekiyor"
+            )
+
+        broker_port = mqtt_section.get("broker_port")
+        if broker_port is not None and not (1 <= broker_port <= 65535):
+            raise RuntimeError(f"mqtt.broker_port={broker_port} geçerli bir port aralığında değil (1-65535)")
 
         return Settings(**data)
 
