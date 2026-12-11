@@ -694,3 +694,54 @@ def test_snapshot_once_passes_confidences_to_publisher(tmp_path):
     worker.snapshot_once()
 
     assert publisher.confidences_received == [{1: 0.81, 2: 0.95}]
+
+
+def test_record_change_wakes_worker_immediately_without_waiting_poll_interval(tmp_path):
+    """OI-Q: record_change() artık outbox.change_event'i set ediyor; worker
+    uzun bir poll_interval (5s) içinde beklerken bile değişiklik GERÇEK
+    zamanda (poll_interval'i beklemeden) flush edilmeli. poll_interval'i
+    kasıtlı büyük tutup (gerçek thread, gerçek zaman) kısa bir sürede
+    (<1s) publish edildiğini doğrulamak, event-tabanlı uyanmanın (polling'e
+    değil) gerçekten çalıştığını kanıtlar."""
+    import time as _time
+
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    publisher = FakePublisher(succeed=True)
+    # code-review bulgusu: ntp_check_fn verilmezse _run() tick 0'da gerçek
+    # ntplib/pool.ntp.org çağrısı yapar - CI/offline ortamda sessizce
+    # saniyelerce bloke olup testi flaky yapar (diğer start() testleri de
+    # bu yüzden sahte bir fonksiyon geçiriyor, bkz. satır ~578/601).
+    worker = OutboxWorker(outbox, publisher, poll_interval=5.0, ntp_check_fn=lambda *_: True)
+
+    worker.start()
+    try:
+        outbox.record_change(1, "OCCUPIED", 0.9)
+        start = _time.monotonic()
+        for _ in range(100):
+            if publisher.slot_changed_calls:
+                break
+            _time.sleep(0.01)
+        elapsed = _time.monotonic() - start
+        assert publisher.slot_changed_calls == [(1, None, "OCCUPIED", 1)]
+        assert elapsed < 1.0
+    finally:
+        worker.stop(timeout=1.0)
+
+
+def test_worker_stop_does_not_wait_for_poll_interval(tmp_path):
+    """OI-Q: stop() hem _stop_event'i hem outbox.change_event'i set ediyor -
+    büyük bir poll_interval (5s) ayarlanmış olsa da stop() çağrısı kısa
+    sürede (<1s) dönmeli, worker thread'i poll_interval kadar bloke etmemeli."""
+    import time as _time
+
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    publisher = FakePublisher(succeed=True)
+    worker = OutboxWorker(outbox, publisher, poll_interval=5.0, ntp_check_fn=lambda *_: True)
+
+    worker.start()
+    _time.sleep(0.05)
+    start = _time.monotonic()
+    worker.stop(timeout=1.0)
+    elapsed = _time.monotonic() - start
+
+    assert elapsed < 1.0
