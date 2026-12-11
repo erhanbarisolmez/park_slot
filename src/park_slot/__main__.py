@@ -211,6 +211,8 @@ def main():
         prediction_log=prediction_log,
         cors_origins=settings.api.cors_origins,
         pipeline=pipeline,
+        mqtt_publisher=mqtt_publisher,
+        outbox=outbox,
     )
 
     # Uvicorn ile API sunucusunu çalıştır

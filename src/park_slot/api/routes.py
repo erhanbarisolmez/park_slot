@@ -36,6 +36,8 @@ from park_slot.api.models import (
 )
 from park_slot.inference.pipeline import Pipeline
 from park_slot.services.monitor import Monitor
+from park_slot.services.mqtt_publisher import MqttPublisher
+from park_slot.services.outbox import Outbox
 from park_slot.services.prediction_log import PredictionLog
 from park_slot.services.state_store import StateStore
 
@@ -77,6 +79,20 @@ _METRIC_PENDING_OVERRIDES_OVER_THRESHOLD = Gauge(
     "Onay bekleyen override sayısı eşiği aşan slot sayısı - bkz. /api/v1/pending-overrides",
     registry=_METRICS_REGISTRY,
 )
+# C5: mqtt_publisher/outbox opsiyonel - set_mqtt_publisher/set_outbox hiç çağrılmazsa
+# (mqtt.enabled=false) bu gauge'lar hiç güncellenmez, varsayılan (0/NaN) kalır.
+_METRIC_MQTT_CONNECTED = Gauge(
+    "park_slot_mqtt_connected", "MQTT broker bağlantı durumu (1/0)", registry=_METRICS_REGISTRY
+)
+_METRIC_OUTBOX_PENDING = Gauge(
+    "park_slot_outbox_pending_count", "Outbox'ta gönderilmeyi bekleyen kayıt sayısı",
+    registry=_METRICS_REGISTRY,
+)
+_METRIC_OUTBOX_OLDEST_PENDING_AGE = Gauge(
+    "park_slot_outbox_oldest_pending_age_seconds",
+    "Outbox'taki en eski gönderilmemiş kaydın yaşı (saniye) - hiç bekleyen yoksa 0",
+    registry=_METRICS_REGISTRY,
+)
 
 # Bu değişkenler app.py'de set edilir
 _state_store: StateStore | None = None
@@ -84,6 +100,8 @@ _monitor: Monitor | None = None
 _prediction_log: PredictionLog | None = None
 _pipeline: Pipeline | None = None
 _pipeline_running: bool = False
+_mqtt_publisher: MqttPublisher | None = None
+_outbox: Outbox | None = None
 
 
 def init_routes(state_store: StateStore, monitor: Monitor, prediction_log: PredictionLog | None = None) -> None:
@@ -106,6 +124,18 @@ def set_pipeline_status(running: bool) -> None:
     _pipeline_running = running
 
 
+def set_mqtt_publisher(mqtt_publisher: MqttPublisher | None) -> None:
+    """C5: /health ve /metrics'in MQTT bağlantı durumunu raporlayabilmesi için."""
+    global _mqtt_publisher
+    _mqtt_publisher = mqtt_publisher
+
+
+def set_outbox(outbox: Outbox | None) -> None:
+    """C5: /health ve /metrics'in outbox bekleme durumunu raporlayabilmesi için."""
+    global _outbox
+    _outbox = outbox
+
+
 @router.get("/health", response_model=HealthResponse)
 def health():
     """Sistem sağlık kontrolü."""
@@ -119,6 +149,8 @@ def health():
         avg_inference_ms=stats.get("avg_inference_time_ms", 0),
         detected_vehicle_count=_pipeline.get_vehicle_count() if _pipeline else None,
         model_version=_pipeline.get_model_version() if _pipeline else None,
+        mqtt_connected=_mqtt_publisher.is_connected() if _mqtt_publisher else None,
+        outbox_pending_count=_outbox.pending_count() if _outbox else None,
     )
 
 
@@ -323,6 +355,14 @@ def metrics():
         pending = _pipeline.get_pending_override_counts()
         over = sum(1 for c in pending.values() if c >= PENDING_OVERRIDE_WARN_THRESHOLD)
         _METRIC_PENDING_OVERRIDES_OVER_THRESHOLD.set(over)
+
+    if _mqtt_publisher is not None:
+        _METRIC_MQTT_CONNECTED.set(1 if _mqtt_publisher.is_connected() else 0)
+
+    if _outbox is not None:
+        _METRIC_OUTBOX_PENDING.set(_outbox.pending_count())
+        oldest_age = _outbox.oldest_pending_age_seconds()
+        _METRIC_OUTBOX_OLDEST_PENDING_AGE.set(oldest_age if oldest_age is not None else 0)
 
     return Response(
         content=generate_latest(_METRICS_REGISTRY), media_type=CONTENT_TYPE_LATEST

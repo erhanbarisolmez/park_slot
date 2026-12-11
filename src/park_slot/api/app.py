@@ -13,10 +13,19 @@ from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
-from park_slot.api.routes import init_routes, router, set_pipeline, set_pipeline_status
+from park_slot.api.routes import (
+    init_routes,
+    router,
+    set_mqtt_publisher,
+    set_outbox,
+    set_pipeline,
+    set_pipeline_status,
+)
 from park_slot.api.ws import init_ws, websocket_endpoint
 from park_slot.inference.pipeline import Pipeline
 from park_slot.services.monitor import Monitor
+from park_slot.services.mqtt_publisher import MqttPublisher
+from park_slot.services.outbox import Outbox
 from park_slot.services.prediction_log import PredictionLog
 from park_slot.services.state_store import StateStore
 
@@ -571,6 +580,8 @@ def create_app(
     prediction_log: PredictionLog | None = None,
     cors_origins: list[str] | None = None,
     pipeline: Pipeline | None = None,
+    mqtt_publisher: MqttPublisher | None = None,
+    outbox: Outbox | None = None,
 ) -> FastAPI:
     """FastAPI uygulamasını oluştur.
 
@@ -580,6 +591,8 @@ def create_app(
         prediction_log: Proxy kalite/drift metrikleri için tahmin günlüğü (opsiyonel)
         cors_origins: İzin verilen origin'ler (varsayılan: hepsi)
         pipeline: /live/frame.jpg'nin kareyi okuduğu pipeline (opsiyonel)
+        mqtt_publisher: C5 - /health,/metrics'in MQTT bağlantı durumunu raporlaması için (opsiyonel)
+        outbox: C5 - /health,/metrics'in outbox bekleme durumunu raporlaması için (opsiyonel)
     """
     app = FastAPI(
         title="ParkSlot API",
@@ -599,6 +612,8 @@ def create_app(
     # REST route'larını bağla
     init_routes(state_store, monitor, prediction_log)
     set_pipeline(pipeline)
+    set_mqtt_publisher(mqtt_publisher)
+    set_outbox(outbox)
     app.include_router(router)
 
     # Canlı kuşbakışı mini-harita sayfası (geçici/örnek - bkz. _MINIMAP_PAGE)
