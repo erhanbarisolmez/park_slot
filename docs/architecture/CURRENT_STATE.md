@@ -138,6 +138,21 @@ paho-mqtt'nin `publish()` çağrısı QoS>0'da bile ağ hatasında genelde excep
 >   `cameraDetection.v0` diye anıyor, kod/config `v1` kullanıyor — bu turda
 >   düzeltilmedi, sadece kayda geçirildi.
 
+> **Güncelleme (2026-12-17 doğrulama turu):** Yukarıdaki "Kafka broker | Tek
+> node KRaft... replication factor her yerde zorunlu olarak 1. Gerçek SPOF."
+> satırı artık **YANLIŞ/STALE**. İki ayrı güvenlik/dayanıklılık turu bu
+> bulguyu geçersiz kıldı: **(1) RF=1→3 (2026-12-09):** 3-broker KRaft
+> cluster'a geçildi, `min.insync.replicas=2`, selfpark-backend PR #22 + #37
+> ile merge+deploy edildi, `kafka-topics --describe` ile RF=3/ISR=1,2,3
+> canlıda doğrulandı (bkz. `ADR_DOCUMENTS.md` ADR-014 Alt-karar 1). Not: 3
+> broker aynı Docker host'ta - broker-process seviyesi yedeklilik, host
+> seviyesi değil. **(2) SASL_SSL (2026-12-10):** `EXTERNAL`/`INTERNAL`
+> listener'lar TLS+SASL/PLAIN'e geçti (`CONTROLLER` kasıtlı PLAINTEXT
+> kaldı), her client (backend/schema-registry/kafka-connect/kafka-ui) kendi
+> JAAS kimliğiyle bağlanıyor; gerçek yetkilendirme (ACL/StandardAuthorizer)
+> KRaft version-bloker nedeniyle henüz AÇIK (Apache Kafka 3.5+ gerektiriyor).
+> Detay: `OPEN_ITEMS.md` satır 8 (OI-E).
+
 ## 6. anomaly_detection Modülü ile İlişki
 
 Kamera doluluğuyla **bağlantısız**. Tek park-ilişkili sınıf `ParkingAnomalyDetector` (`streams/real_time/`), girdisi `selfpark.event.parkEntry.v0`/`parkExit.v0` (bariyer/turnike event'leri), kamera topic'i değil. `grep -rn "cameraDetection" src/main/java/com/selftech/anomaly_detection/` → **0 sonuç**. `AnomalyDetectionStream.java` boş bir stub (`// Kafka Streams ile anomali tespiti mantığı` yorumundan ibaret). Modülün geri kalanı tamamen smartlock/sensör/ödeme odaklı.
@@ -154,6 +169,21 @@ Kamera doluluğuyla **bağlantısız**. Tek park-ilişkili sınıf `ParkingAnoma
 | `kafkaFailureChannel` | Tanımlı ve bir `@ServiceActivator`'a bağlı (sadece log) ama **hiçbir handler kullanmıyor** — ölü kod. `CameraDetectionMqttHandler` kendi try/catch'inde yutup logluyor. | `MqttConnectionConfig.java:68-77`, repo geneli grep |
 
 > **Güncelleme (2026-12-08 doğrulama turu):** İki satır artık YANLIŞ/STALE. "`setAutomaticReconnect` çağrılmamış" — **YANLIŞ**: `MqttConnectionConfig.java:47-48`, `automaticReconnect=true, maxReconnectDelay=30000` açıkça set edilmiş (GAP#7 kısmi düzeltmesi). "`kafkaFailureChannel` ölü kod" — bean'lerin kendisi artık tamamen kaldırılmış (commit `4d162d6`, "Aşama 5 - ölü kod temizliği GAP#9", 2026-11-25); yukarıdaki satırın tespiti o zaman için doğruydu, ama artık konu kalmadı.
+
+> **Güncelleme (2026-12-17 doğrulama turu):** `cleanSession=true` artık
+> YANLIŞ/STALE — `MqttConnectionConfig` `cleanSession=false` +
+> `autoStartup=false`'a geçti, Postgres-lease tabanlı tek-aktif-bridge
+> eklendi (yeni `mqtt_bridge_lease` tablosu, `MqttBridgeLeaseManager`, CAS
+> tabanlı, 10s heartbeat/30s TTL) — GAP#15/ADR-014 Alt-karar 3, OI-O/OI-K,
+> selfpark-backend PR #44 (2026-12-09, merge+deploy), takip düzeltmeleri
+> PR #46/#47. Mevcut manuel ack (C1) korunuyor, lease + manuel ack birlikte
+> çalışıyor. Ayrıca mosquitto artık anonim bağlantı kabul etmiyor:
+> `allow_anonymous false` + `password_file`, backend'in MQTT client'ına
+> (ve edge `MqttPublisher`'a) username/password eklendi (OI-E, selfpark-backend
+> PR #49/#50 + park_slot PR #19, 2026-12-10, merge+deploy, canlıda
+> doğrulandı). Gerçek Postgres ile lease failover testi (PR #54) ve
+> mosquitto persistence/manuel-ack redelivery testi (PR #53) ile ayrıca
+> doğrulandı. Detay: `OPEN_ITEMS.md` satır 23 (OI-O) ve satır 8 (OI-E).
 
 ## 8. ROI / Slot Identity Mapping
 
