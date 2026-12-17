@@ -47,7 +47,15 @@
 | Mevcut sisteme uyum | **Yüksek** — mevcut `SimpMessagingTemplate` kullanımını, sadece tetikleyiciyi (handler-içi senkron çağrı → Kafka consumer) değiştirerek korur | Düşük — yeni bileşen, yeni operasyonel yük | Zaten kısmen uygulanmış (edge WS var); merkezi taraf eklentisi Alt.1 ile aynı |
 | **Öneri** | **Tek instance için yeterli ve önerilen** (bkz. ADR-006) | Yalnızca çoklu-instance ihtiyacı **kanıtlandığında** devreye alınır | Zaten doğru, korunmalı (yerel+merkezi ikisi birlikte) |
 
-**Redis'in konumu (eğer/ne zaman gerekirse):** Backend gerçekten çoklu instance'a çıktığında, Redis Pub/Sub yalnızca **WS instance'lar arası fan-out** için eklenir — Kafka'nın yerine geçmez, durable backbone olmaya devam eder. Bugün bu ihtiyaç kanıtlanmamış (tek instance) → **şimdi eklenmiyor**.
+> **Güncelleme (2026-12-17):** Bu bölüm yazıldığında Redis fan-out henüz
+> eklenmemişti. GAP#14 artık **Çözüldü** durumda (2026-12-04, selfpark-backend
+> PR #23, ADR-014 Alt-karar 2) — Redis Pub/Sub relay gerçekten uygulandı ve
+> koddan doğrulandı (`com.selftech.redis.wsfanout.WsFanoutRedisListener`).
+> Aşağıdaki "Redis'in konumu" notu artık geçmiş zamanda okunmalı: "kanıtlanana
+> kadar eklenmiyor" kararı, çoklu-instance ihtiyacı GAP#14 incelemesinde fiilen
+> doğrulanınca değişti.
+
+**Redis'in konumu (tarihsel not — artık uygulandı, bkz. yukarıdaki güncelleme):** Backend gerçekten çoklu instance'a çıktığında, Redis Pub/Sub yalnızca **WS instance'lar arası fan-out** için eklenir — Kafka'nın yerine geçmez, durable backbone olmaya devam eder. Bugün bu ihtiyaç kanıtlanmamış (tek instance) → ~~şimdi eklenmiyor~~.
 
 ## 4. State Recovery: Snapshot / Event Replay / İkisi
 

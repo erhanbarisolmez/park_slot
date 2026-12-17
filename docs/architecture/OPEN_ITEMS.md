@@ -224,3 +224,18 @@ doğrulanıp düzeltilmesi. Misafir WS erişimi ve Twilio/Iyzico tarihi hâlâ
 açık (kullanıcı ayrıca verecek). Uygulama OI-A (JWT/Twilio-Iyzico rotasyonu
 + `.env.example` scrub + secret scanning) ile başladı — bkz.
 `selfpark-backend-v0-main` deposundaki ilgili PR.
+
+**2026-12-17 doküman güncellik denetimi:** `selfpark-backend-v0-main`'deki
+132 `.md` dosyasının güncellik denetimi 9 kilometre taşıyla tamamlandı
+(PR #70-#78, hepsi merge edildi — en değerli bulgu: `docs/camera/README.md`'nin
+kamera/occupancy akışını tersine çevrilmiş bir mimariyle anlatması, M3'te
+düzeltildi). Ardından park_slot'taki canlı/referans dokümanlar da aynı
+yöntemle denetlendi: `ARCHITECTURE_OPTIONS.md` ve `TARGET_ARCHITECTURE.md`
+hâlâ GAP#2/#5/#14'ü "önerilen/açık" diye anlatıyordu, oysa bu üçü
+`ARCHITECTURE_GAP_ANALYSIS.md`'ye göre zaten **Çözüldü** — ikisine de
+güncel durum notu eklendi, iki yanlış topic adı (`event.cameraSlotChanged.v1`/
+`event.cameraSlotSnapshot.v1` → gerçek adlar `mqtt.cameraSlotChanged.v1`/
+`mqtt.cameraDetection.v1`) düzeltildi. `NAMING_CONVENTIONS.md`'ye eksik bir
+3. anomaly sapma topic'i (`anomaly.detection.event.metrics.v0`) eklendi.
+`KULLANIM.md` ve `limit.md` (kronolojik oturum günlüğü, dokunulmadı)
+denetlendi, `KULLANIM.md`'de değişiklik gerekmedi.
