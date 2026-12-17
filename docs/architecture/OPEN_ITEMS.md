@@ -239,3 +239,18 @@ güncel durum notu eklendi, iki yanlış topic adı (`event.cameraSlotChanged.v1
 3. anomaly sapma topic'i (`anomaly.detection.event.metrics.v0`) eklendi.
 `KULLANIM.md` ve `limit.md` (kronolojik oturum günlüğü, dokunulmadı)
 denetlendi, `KULLANIM.md`'de değişiklik gerekmedi.
+
+**2026-12-17 Prometheus uyarı teşhisi (AÇIK — devam ediyor):** Canlı
+Prometheus'ta `ContainerCrashLooping` (1 aktif) ve `CameraWentStale` (2
+aktif, CAM-001/CAM-002) uyarıları görüldü. Teşhis: `selfpark-kafka-connect-1`
+host-seviyesi bellek baskısı yüzünden 15 dakikada 25 kez OOM-kill'leniyor
+(`docker events`'te `oom` + `exitCode=137` kanıtlandı; host 15Gi'ın 11Gi'ı
+dolu, swap da neredeyse dolu — container kendi 3GiB limitini aşmıyor).
+CAM-001 ~1sa, CAM-002 ~7sa'dır backend'e veri ulaştırmıyor; CAM-002'de
+"bağlantı sağlıklı ama veri akmıyor" (connected-but-silent) deseni
+bulundu — pod YouTube stream'ine başarıyla yeniden bağlanıyor ama
+inference/publish zincirinde bir yerde tıkanıklık var. Sektörel çözüm
+araştırması + tüm bulgular `selfpark-backend-v0-main` deposundaki
+`docs/17-aralik-prometheus-errors.md`'ye kaydedildi (henüz düzeltme
+uygulanmadı, sadece teşhis). Kullanıcı yarın bu dosya üzerinden sorun
+çözülene kadar derinleştirmeye devam edecek.
