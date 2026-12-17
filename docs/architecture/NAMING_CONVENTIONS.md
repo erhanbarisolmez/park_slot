@@ -24,9 +24,11 @@
 
 **Sapmalar (tespit edildi, düzeltilmesi önerilir — ayrı bir PR, bu dokümanın kapsamı
 sadece tespit etmek):**
-- `anomaly.detection.event.alerts.v0`/`anomaly.detection.event.batch.v0` — 4 segment
+- `anomaly.detection.event.alerts.v0`/`anomaly.detection.event.batch.v0`/
+  **`anomaly.detection.event.metrics.v0`** (2026-12-17: üçüncü topic eklendi,
+  `application.yml` ile doğrulandı — önceki liste bunu atlamıştı) — 4 segment
   (`anomaly.detection` bileşik bir domain gibi davranıyor). Önerilen düzeltme:
-  domain `anomaly`, isim `alerts`/`batch` → `anomaly.event.alerts.v0`/`anomaly.event.batch.v0`.
+  domain `anomaly`, isim `alerts`/`batch`/`metrics` → `anomaly.event.alerts.v0`/`anomaly.event.batch.v0`/`anomaly.event.metrics.v0`.
 - `anomaly.detection.v0` — sadece 2 segment, `tür`/`isim` ayrımı yok. Önerilen:
   `anomaly.anomaly.detected.v0` yerine muhtemelen `anomaly.event.detected.v0`
   (gerçek düzeltme topic'i kullanan tüketicilerle birlikte, tek bir PR'da
