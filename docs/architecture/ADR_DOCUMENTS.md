@@ -632,7 +632,7 @@ faydası yok, sadece ek risk.
 
 ---
 
-## ADR-014: Çoklu-Instance Hazırlığı — Kafka RF≥2 + WS Fan-out + MQTT Tek-Aktif-Bridge (GAP #8/#14/#15) (karma durum — bkz. altındaki durum notu)
+## ADR-014: Çoklu-Instance Hazırlığı — Kafka RF≥2 + WS Fan-out + MQTT Tek-Aktif-Bridge (GAP #8/#14/#15) (TAMAMLANDI — üç alt-karar da kapandı, 2026-12-10, bkz. altındaki durum notu)
 
 > **Status update (2026-12-08 doküman hijyeni turu): üç alt-kararın durumu
 > BAĞIMSIZ, tek bir başlık altında toplandığı için daha önce hepsi "henüz
@@ -654,6 +654,14 @@ faydası yok, sadece ek risk.
 > Kafka Connect connector, bu ADR'nin kendi Postgres lease tasarımı)
 > lisans/mimari açısından yeniden değerlendirildi, Postgres lease önerisi
 > doğrulandı (bkz. `CONNECTIVITY_STATUS_REPORT_2026-12-09.md` §7.2).
+>
+> **Status update (2026-12-10): Alt-karar 3 (GAP #15) de ÇÖZÜLDÜ —
+> ADR-014'ün üç alt-kararı artık tamamen kapalı.** Postgres-lease tabanlı
+> tek-aktif-bridge, aşağıdaki "Alt-karar 3" bölümündeki tasarımla birebir
+> uygulandı (selfpark-backend PR #44, takip düzeltmeleri PR #46/#47:
+> gerçek Postgres ile failover testi + mosquitto persistence/redelivery
+> testi). Detay ve PR referansları: `OPEN_ITEMS.md` (park_slot) satır 23
+> (OI-O/OI-K).
 
 **Backend-only** (selfpark-backend) — park_slot/edge'de hiçbir değişiklik gerekmiyor; edge zaten MQTT'ye tek bir yayıncı olarak konuşuyor, bu ADR'nin üç alt-kararı da MQTT broker'ın ARKASINDAKİ (backend) tarafı ilgilendiriyor.
 
@@ -667,6 +675,8 @@ Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sor
 **Not (adlandırma):** `IMPLEMENTATION_ROADMAP.md`'de bu iş daha önce yer tutucu olarak "Aşama 8" diye anılmıştı (Aşama 7'nin "Kapsam dışı" notunda). O isim sonradan farklı, ilişkisiz bir işe verildi (selfpark-backend PR #8/#9, Kafka poison-pill dayanıklılığı + topic auto-create kapatma, "Aşama 8a/8b"). Bu paket fiilen uygulanacağı zaman **"Aşama 9"** olarak adlandırılmalı — roadmap'teki "Aşama 8" referansları artık yanıltıcı, sadece tarihsel.
 
 ### Alt-karar 1 — GAP #8: Kafka RF≥2
+
+**Durum: Çözüldü (selfpark-backend PR #22 + #37, 2026-12-09 merge+deploy; RF=3/ISR=1,2,3 doğrulandı).**
 
 **Options:** (1) mevcut tek-broker'ı bırak, (2) 3-broker KRaft, RF=3, `min.insync.replicas=2`, (3) 2-broker, RF=2, `min.insync.replicas=1`.
 
@@ -694,6 +704,8 @@ Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sor
 
 ### Alt-karar 3 — GAP #15: MQTT girişi → Tek-aktif-bridge (leader election)
 
+**Durum: Çözüldü (selfpark-backend PR #44, 2026-12-09/10; takip düzeltmeleri PR #46/#47).**
+
 **Decision:** Tek-aktif-bridge (kullanıcı onayı, 2026-12-03) — sadece BİR backend instance MQTT broker'a (mosquitto) bağlanır, diğerleri pasif kalır. GAP analizinin kendi önerisi olan "clientId benzersizleştir" alternatifi tek başına YETERSİZ — MQTT pub/sub'da paylaşılan subscription olmadan her mesaj TÜM bağlı client'lara gider (N instance = her event N kere işlenir); "clientId benzersizleştir + `$share/` shared subscription" alternatifi de reddedildi, çünkü mosquitto'nun bunu MQTTv3.1.1 client'lar için güvenilir desteklediği doğrulanmamış, ve bu projenin tekrarlanan "kanıtlanmamış/doğrulanmamış bir broker-özel davranışa bağımlı kalma" karşıtı tercihiyle (ADR-006/007'nin reddettiği alternatiflerle aynı mantık) tutarsız.
 
 **Mekanizma:** Postgres tabanlı lease (`SELECT ... FOR UPDATE SKIP LOCKED` ile kilitlenen tek satırlı bir leader tablosu + periyodik heartbeat/renew). Lease'i tutan instance MQTT adapter'ı (`MessageProducer.start()`) aktif eder, diğerleri pasif kalır (`stop()`); lease süresi dolup yenilenmezse başka bir instance devralır. ZooKeeper/etcd tabanlı leader election alternatifi reddedildi — Postgres zaten var, yeni bir operasyonel bileşen gerektirmiyor.
@@ -701,6 +713,8 @@ Bugün backend tek instance, 3 kamera canlı — üçü de aktif bir üretim sor
 **Trade-offs:** Lease'i tutan instance çökerse, yeni lider seçilene kadar (lease timeout, örn. 10-15s heartbeat + 30s timeout) MQTT girişi durur — kısa ama sıfır değil. Tamamen aktif-aktif bir modelden (duplicate-delivery riskiyle gelirdi) daha güvenli, ama "anlık" değil.
 
 **Consequences:** `manualAcks=true` + senkron Kafka send sıralaması (GAP #15'in orijinal önerisi) artık GEREKSİZ — tek-aktif modelde zaten tek bir instance var, aynı anda iki yazım riski yok; bu bir basitleşme. `mqtt.client.id` sabit kalabilir (tek instance bağlandığı için çakışma riski yok). Yeni: lease tablosu + scheduler + MQTT adapter'ın runtime start/stop'a bağlanması.
+
+> **Gerçekleşen (PR #44, 2026-12-09/10):** `mqtt.client.id` sabit kaldığı doğru çıktı. Ancak mevcut manuel ack (PR #34/C1, Kafka ack'i MQTT ack'inden önce bekleten mekanizma) "gereksiz" diye KALDIRILMADI — tek-aktif modelde de korundu, iki korumanın (lease + manuel ack) birlikte çalışması tercih edildi. Detay: `OPEN_ITEMS.md` satır 23 (OI-O), bileşen (b).
 
 **İlginç bulgu (bu paketin kapsamı değil, not edilmeye değer):** Aşama 7'nin `(epoch,seq)` koşullu upsert'i, aktif-aktif alternatifte oluşacak duplicate-delivery'yi DB seviyesinde zaten zararsız kılıyordu (aynı `(epoch,seq)` ile gelen ikinci bir yazım `WHERE (epoch,seq) daha yeni` koşuluna çarpıp no-op olurdu) — bu, tek-aktif-bridge'in "zorunlu" değil "daha az karmaşık ve öngörülebilir" olduğu için seçildiğini gösteriyor, DB bütünlüğü için aktif-aktif de teknik olarak güvenli olurdu (sadece MQTT/Kafka yükü ve DLQ gürültüsü N'e katlanırdı).
 

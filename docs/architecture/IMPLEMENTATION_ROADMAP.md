@@ -582,13 +582,16 @@ geçiş kararı alındığında ayrı bir Aşama 8 olarak ele alınacak.
 
 ---
 
-## Aşama 9 — Çoklu-Instance Hazırlığı (GAP #8/#14/#15) — tasarım, henüz uygulanmadı (ADR-014)
+## Aşama 9 — Çoklu-Instance Hazırlığı (GAP #8/#14/#15) — TAMAMLANDI (ADR-014, üç alt-karar da kapandı, 2026-12-10)
 
-**Durum:** Tasarlandı (2026-12-03). Kod/altyapı değişikliği YOK — kullanıcı
-kararı: `replicas>1`/multi-broker geçiş kararı fiilen alınana kadar bu bir
-uygulama planı değil, kayıtlı bir tasarım. Tam detay/gerekçe
-`ADR_DOCUMENTS.md` ADR-014'te. Backend-only — park_slot/edge'de değişiklik
-gerekmiyor.
+**Durum:** ~~Tasarlandı (2026-12-03). Kod/altyapı değişikliği YOK~~ —
+**TAMAMLANDI.** Üç alt-kararın hepsi uygulanıp merge+deploy edildi: GAP #8
+(Kafka RF≥2) selfpark-backend PR #22+#37 ile 2026-12-09'da, GAP #14 (WS
+fan-out) PR #23 ile 2026-12-04'te, GAP #15 (MQTT tek-aktif-bridge) PR #44
+(+ takip PR #46/#47) ile 2026-12-09/10'da. `replicas>1`'e geçiş artık bu üç
+önkoşul açısından engellenmiyor. Tam detay/gerekçe `ADR_DOCUMENTS.md`
+ADR-014'te, PR referansları `OPEN_ITEMS.md` satır 23 (OI-O/OI-K) ve
+ADR-014'ün durum notlarında.
 
 **Tetikleyici:** `docker-compose.yaml` satır 141-149'daki uyarı yorumunun
 işaret ettiği gibi, `selfpark-backend`'e `deploy.replicas>1` eklenmeden veya
@@ -608,10 +611,11 @@ alt-kararın UYGULANMIŞ olması gerekiyor — tasarlanmış olması yetmiyor.
    notu) bu PR'a dahil edilmeli.
 3. **GAP #15 (MQTT girişi):** Tek-aktif-bridge — Postgres tabanlı
    `SELECT ... FOR UPDATE SKIP LOCKED` lease + heartbeat; lease'i tutan
-   instance MQTT adapter'ı aktif eder, diğerleri pasif kalır. Bu model
+   instance MQTT adapter'ı aktif eder, diğerleri pasif kalır. ~~Bu model
    seçildiği için GAP #15'in orijinal önerisi olan `manualAcks` + senkron
-   Kafka-send sıralaması GEREKSİZ hale gelir (tek instance zaten aktif
-   olduğu için duplicate-yazım riski yok) — basitleşen bir sonuç.
+   Kafka-send sıralaması GEREKSİZ hale gelir~~ — **gerçekleşen (PR #44):**
+   mevcut manuel ack KALDIRILMADI, lease ile birlikte korundu (bkz.
+   `ADR_DOCUMENTS.md` ADR-014 Alt-karar 3'teki "Gerçekleşen" notu).
 
 **Bağımlılık:** Aşama 7'den (epoch/seq, Tamamlandı) bağımsız çalışabilir.
 Aşama 7'nin koşullu upsert'i, GAP #15'in aktif-aktif alternatifinde oluşacak
