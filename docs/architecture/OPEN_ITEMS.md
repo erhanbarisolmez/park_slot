@@ -255,10 +255,19 @@ araştırması + tüm bulgular `selfpark-backend-v0-main` deposundaki
 uygulanmadı, sadece teşhis). Kullanıcı yarın bu dosya üzerinden sorun
 çözülene kadar derinleştirmeye devam edecek.
 
-**2026-12-18 derinleştirme turu (hâlâ AÇIK, hâlâ sadece teşhis):** Host,
-bu oturum başlamadan önce 07:25'te (yerel) kendiliğinden reboot olmuş —
-bu yüzden her iki alert şu an Prometheus'ta `inactive`, ama bu bir
-düzeltme DEĞİL (kök nedenler duruyor, tekrar edebilir). En değerli yeni
+**2026-12-18 derinleştirme turu (hâlâ AÇIK, hâlâ sadece teşhis):**
+Docker-compose stack'inin çalıştığı LOKAL host (192.168.1.88) bu oturum
+başlamadan önce 07:25'te (yerel) kendiliğinden reboot olmuş — bu
+`ContainerCrashLooping`'in `inactive` olmasını açıklıyor, düzeltme değil.
+**DÜZELTME (kullanıcının "192.168.1.90'da 32GB RAM var, kamera orada
+çalışmıyor mu?" sorusuyla yakalandı):** kamera pod'ları bu lokal hosttan
+TAMAMEN AYRI bir makinede (`k3s-worker-01` = 192.168.1.90/`ThinkPadX1`,
+32GB RAM, şu an %16 kullanım, `MemoryPressure: False`) çalışıyor — yani
+lokal host'un bellek baskısı kameraların restart'ını AÇIKLAMIYOR. O
+node'daki TÜM 15 pod (kameralar dahil) aynı anda +1 restart aldı
+(node-genelinde bir olay), ama bu olayın kendi kök nedeni (reboot mu,
+k3s-agent/containerd restart'ı mı) henüz doğrulanamadı (SSH erişimi yok).
+Bu, aşağıdaki MQTT bulgusundan bağımsız, ayrı bir not — en değerli yeni
 bulgu: `park_slot/src/park_slot/services/mqtt_publisher.py:206-210`'daki
 `MqttPublisher.is_connected()` paho'nun kendi öz-bildirdiği bağlantı
 bayrağına dayanıyor — OI-O'nun adım 4/(a) doğrulama turunda (satır 55,
