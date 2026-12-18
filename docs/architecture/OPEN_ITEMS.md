@@ -297,3 +297,32 @@ swap/TLS-hata frekansı vb.): `selfpark-backend-v0-main/docs/17-aralik-
 prometheus-errors.md`'nin 2026-12-18 "Güncelleme" blokları. Hiçbir kod
 değişikliği yapılmadı; önerilen "MQTT-publish watchdog'u" bir ADR/PR adayı
 olarak doküman içinde bırakıldı, kullanıcı ayrıca karar verecek.
+
+**2026-12-18 (ikinci tur) — remediation denendi, kısmen geri alındı,
+host-bellek-baskısı canlı doğrulandı:** Problem 1'in (kafka-connect
+crash-loop) 4 remediation seçeneği kullanıcı tarafından uygulandı:
+(1) kafka-connect'e build-time Dockerfile — başarılı (önerilen
+`7.17.10` connector sürümü Confluent Hub'da yoktu, gerçek karşılığı
+`16.0.1` ile düzeltildi); (2) `mem_limit` sıkılaştırma (3 compose
+dosyasında ~25 servis, toplam tavan 19328m→12864m) — başarılı, canlı
+cgroup limitleriyle doğrulandı. Doğrulama sırasında §1/§2'den bağımsız
+yeni bir bulgu çıktı: `KAFKA_HEAP_OPTS` hiç ayarlanmamış (image
+varsayılanı `-Xmx2G`), 8 Elasticsearch Sink connector'ından 4'ünün
+task'ı `OutOfMemoryError: Java heap space` ile düşüyordu — muhtemelen
+host her gün otomatik reboot olduğu için (yukarıdaki bulgu) haftalardır
+sessizce tekrarlanan bir bug. Heap'i büyütme denemesi
+(`-Xmx2560M` + `mem_limit: 3584m`) **daha kötü sonuç verdi** (3 cgroup
+`oom` olayı, worker'ın TAMAMI düşüyordu) — geri alındı. Geri almaya
+rağmen host'ta **gerçek swap tükenmesi canlı gözlendi** (3.5/4.0GB
+dolu), kafka-connect yine OOM-kill almaya devam etti: yani 17 Aralık'ta
+ilk teşhis edilen host-bellek-baskısı sorunu hâlâ ÇÖZÜLMEDİ, sadece daha
+derin anlaşıldı (mem_limit küçültmek gerçek kullanımı azaltmıyor, sadece
+tavanı güvenli hale getiriyor). Donanım değerlendirmesi eklendi: host
+bir Lenovo ThinkPad E14 Gen 2 (DMI ile doğrulandı), tek DDR4-3200
+SO-DIMM slotu, azami 32GB (şu an 16GB) — RAM yükseltme (tek modülü
+32GB ile değiştirmek) en kalıcı çözüm olarak öneriler listesine girdi.
+k3s `observability` namespace'indeki çakışan ikinci ELK yığınını
+durdurma (~2.88GiB kazanç) ve `vm.swappiness` düşürme kullanıcı
+kararıyla bu turda UYGULANMADI. Tam detay:
+`selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`'nin
+Problem 1 "Güncelleme (2026-12-18, ikinci tur)" bölümü.
