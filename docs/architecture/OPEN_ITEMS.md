@@ -326,3 +326,31 @@ durdurma (~2.88GiB kazanç) ve `vm.swappiness` düşürme kullanıcı
 kararıyla bu turda UYGULANMADI. Tam detay:
 `selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`'nin
 Problem 1 "Güncelleme (2026-12-18, ikinci tur)" bölümü.
+
+**2026-12-18 (üçüncü tur) — observability durduruldu, swap'ın
+"yapışkanlığı" bulgusu:** Ertelenen seçeneklerden biri uygulandı: k3s
+`observability` namespace'indeki çakışan ELK yığını (`elasticsearch-master`,
+`logstash-logstash`, `kibana-kibana`) `kubectl scale --replicas=0` ile
+durduruldu (`prometheus-server`/`grafana` bilerek çalışır bırakıldı —
+192.168.1.90'daki kamera pod'larını izlemeye devam ediyorlar). Helm ile
+kurulduğu (ArgoCD `Application` kaynağı YOK) doğrulanarak bu değişikliğin
+bir GitOps reconciler'ı tarafından geri alınmayacağı teyit edildi. Gerçek
+RAM kazancı doğrulandı: `free -h` → used 13Gi→10Gi, available 2.0Gi→4.4Gi
+(~2.9GB). **Ama swap AZALMADI** (hâlâ 4.0/4.0GB dolu) — "swap'ın
+yapışkanlığı": kernel, RAM boşalınca swap'taki sayfaları kendiliğinden
+geri yüklemiyor; `/proc/*/status`→`VmSwap` ile ölçüldü, host swap'ının
+büyük kısmını (~2GB) kafka-connect (602680 KB) + 3 kafka broker
+(463524-550240 KB her biri) — gözlemle durdurulan observability
+pod'larından TAMAMEN FARKLI, hâlâ çalışan süreçler — tutuyor.
+`swapoff -a && swapon -a` (geçici, host zaten her gece reboot oluyor, aynı
+etkiyi yapıyor) ve `vm.swappiness` düşürme (kalıcı, reboot'ta
+sıfırlanmıyor) tartışıldı ama ikisi de UYGULANMADI (sudo gerektiriyor,
+karar kullanıcıda). Heap-OOM bulgusu (önceki tur) hâlâ çözülmedi. Ayrıca
+kullanıcının isteğiyle, büyük şirketlerin bu sınıf sorunları (kapasite
+governance, connector izolasyonu, observability konsolidasyonu, swap
+politikası, GitOps/canary rollout, elastik kapasite, postmortem
+disiplini) profesyonelce nasıl ele aldığına dair sadece-bilgilendirme
+amaçlı bir açıklama verildi — bu ortama uyarlama istenmedi, aksiyon
+maddesi değil. Tam detay: `selfpark-backend-v0-main/docs/17-aralik-
+prometheus-errors.md`'nin Problem 1 "Güncelleme (2026-12-18, üçüncü tur)"
+bölümü.
