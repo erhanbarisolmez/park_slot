@@ -343,9 +343,16 @@ büyük kısmını (~2GB) kafka-connect (602680 KB) + 3 kafka broker
 (463524-550240 KB her biri) — gözlemle durdurulan observability
 pod'larından TAMAMEN FARKLI, hâlâ çalışan süreçler — tutuyor.
 `swapoff -a && swapon -a` (geçici, host zaten her gece reboot oluyor, aynı
-etkiyi yapıyor) ve `vm.swappiness` düşürme (kalıcı, reboot'ta
-sıfırlanmıyor) tartışıldı ama ikisi de UYGULANMADI (sudo gerektiriyor,
-karar kullanıcıda). Heap-OOM bulgusu (önceki tur) hâlâ çözülmedi. Ayrıca
+etkiyi yapıyor) tartışıldı ama UYGULANMADI (sudo gerektiriyor, karar
+kullanıcıda). **`vm.swappiness` ise aynı turun devamında 60'tan 10'a
+düşürüldü ve kalıcı hale getirildi** (`sudo sysctl vm.swappiness=10` +
+`/etc/sysctl.d/99-swappiness.conf`, ikisi de doğrulandı: canlı değer
+`10`, dosya içeriği doğru). **Değerlendirme: yardımcı ve kalıcı bir
+iyileştirme, TEK BAŞINA YETERLİ DEĞİL** — host'ta ölçülen ~3.0GiB
+boşaltılabilir page cache (`Cached`+`Buffers`) artık anonim/JVM-heap
+belleğin önünde tüketilecek, bu gerçek bir tampon, ama host'un toplam
+gerçek bellek talebini AZALTMIYOR — sadece swap'a düşme hızını/sırasını
+erteliyor. Heap-OOM bulgusu (önceki tur) hâlâ çözülmedi. Ayrıca
 kullanıcının isteğiyle, büyük şirketlerin bu sınıf sorunları (kapasite
 governance, connector izolasyonu, observability konsolidasyonu, swap
 politikası, GitOps/canary rollout, elastik kapasite, postmortem
