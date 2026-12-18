@@ -254,3 +254,25 @@ araştırması + tüm bulgular `selfpark-backend-v0-main` deposundaki
 `docs/17-aralik-prometheus-errors.md`'ye kaydedildi (henüz düzeltme
 uygulanmadı, sadece teşhis). Kullanıcı yarın bu dosya üzerinden sorun
 çözülene kadar derinleştirmeye devam edecek.
+
+**2026-12-18 derinleştirme turu (hâlâ AÇIK, hâlâ sadece teşhis):** Host,
+bu oturum başlamadan önce 07:25'te (yerel) kendiliğinden reboot olmuş —
+bu yüzden her iki alert şu an Prometheus'ta `inactive`, ama bu bir
+düzeltme DEĞİL (kök nedenler duruyor, tekrar edebilir). En değerli yeni
+bulgu: `park_slot/src/park_slot/services/mqtt_publisher.py:206-210`'daki
+`MqttPublisher.is_connected()` paho'nun kendi öz-bildirdiği bağlantı
+bayrağına dayanıyor — OI-O'nun adım 4/(a) doğrulama turunda (satır 55,
+park_slot PR #26) bağımsız bir test abonesinde zaten belgelenmiş
+"paho ölü soketi fark etmiyor, keepalive-timeout'a bağımlı" bug'ı, burada
+kameranın KENDİ publisher'ında da geçerli olabilir — bu, CAM-002'nin hem
+değişim-tetiklemeli publish hem 300sn'lik periyodik snapshot'ının AYNI ANDA
+sessiz kalmasını açıklayan somut bir hipotez (video tarafının ayrı bir
+watchdog'u zaten var, ADR-008, ve o hiç tetiklenmedi — yani tıkanma
+capture/inference'ta değil, MQTT-publish katmanında). Ayrıca
+`_prune_stale_pending_acks` (`mqtt_publisher.py:182-193`) bu failure
+mode'da hiçbir log/metrik bırakmıyor — küçük bir gözlemlenebilirlik
+boşluğu, ayrı not. Tam detay ve ölçümler (mem_limit overcommit hesabı,
+swap/TLS-hata frekansı vb.): `selfpark-backend-v0-main/docs/17-aralik-
+prometheus-errors.md`'nin 2026-12-18 "Güncelleme" blokları. Hiçbir kod
+değişikliği yapılmadı; önerilen "MQTT-publish watchdog'u" bir ADR/PR adayı
+olarak doküman içinde bırakıldı, kullanıcı ayrıca karar verecek.
