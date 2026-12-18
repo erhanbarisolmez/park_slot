@@ -265,10 +265,20 @@ TAMAMEN AYRI bir makinede (`k3s-worker-01` = 192.168.1.90/`ThinkPadX1`,
 32GB RAM, şu an %16 kullanım, `MemoryPressure: False`) çalışıyor — yani
 lokal host'un bellek baskısı kameraların restart'ını AÇIKLAMIYOR. O
 node'daki TÜM 15 pod (kameralar dahil) aynı anda +1 restart aldı
-(node-genelinde bir olay), ama bu olayın kendi kök nedeni (reboot mu,
-k3s-agent/containerd restart'ı mı) henüz doğrulanamadı (SSH erişimi yok).
-Bu, aşağıdaki MQTT bulgusundan bağımsız, ayrı bir not — en değerli yeni
-bulgu: `park_slot/src/park_slot/services/mqtt_publisher.py:206-210`'daki
+(node-genelinde bir olay). **Kök neden bulundu — bir "olay" değil, rutin
+sabah açılışı:** her iki node'un kubelet'i ~10sn farkla başlamış (cluster
+Prometheus'un `process_start_time_seconds` metriği), `kubectl debug
+node`'la worker'ın gerçek `/proc/uptime`'ı okunarak bunun GERÇEK bir OS
+reboot olduğu doğrulandı (~07:25:11). Lokal hostun `journalctl -b -1`'i
+temiz bir `systemd-poweroff` gösteriyor (çökme değil) ve `last reboot`
+geçmişi bu makinenin zaten HER gün ~07:15-07:48 arası açıldığını
+gösteriyor — yani bu, günlük açma/kapama rutini, OOM/bellek krizine bağlı
+değil. Worker'ın da aynı dakikada açılması muhtemelen aynı rutinin
+parçası. **Sonuç:** dünkü ~7 saatlik CAM-002 kesintisi muhtemelen gece
+boyunca (makineler kapalıyken) devam etmiş, bu sabahki rutin açılışta
+kendiliğinden temizlenmiş — alert'in `inactive` olması kazara, kasıtlı
+bir düzeltme değil. Bu, aşağıdaki MQTT bulgusundan bağımsız, ayrı bir not
+— en değerli yeni bulgu: `park_slot/src/park_slot/services/mqtt_publisher.py:206-210`'daki
 `MqttPublisher.is_connected()` paho'nun kendi öz-bildirdiği bağlantı
 bayrağına dayanıyor — OI-O'nun adım 4/(a) doğrulama turunda (satır 55,
 park_slot PR #26) bağımsız bir test abonesinde zaten belgelenmiş
