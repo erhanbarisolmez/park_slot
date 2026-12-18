@@ -273,8 +273,10 @@ reboot olduğu doğrulandı (~07:25:11). Lokal hostun `journalctl -b -1`'i
 temiz bir `systemd-poweroff` gösteriyor (çökme değil) ve `last reboot`
 geçmişi bu makinenin zaten HER gün ~07:15-07:48 arası açıldığını
 gösteriyor — yani bu, günlük açma/kapama rutini, OOM/bellek krizine bağlı
-değil. Worker'ın da aynı dakikada açılması muhtemelen aynı rutinin
-parçası. **Sonuç:** dünkü ~7 saatlik CAM-002 kesintisi muhtemelen gece
+değil. Worker'ın da aynı dakikada açılması **kullanıcı tarafından
+doğrulandı**: container (docker-compose) başlatılınca kameralar da
+otomatik olarak hepsi bir arada başlıyor — kasıtlı bir otomasyon, tesadüf
+değil. **Sonuç:** dünkü ~7 saatlik CAM-002 kesintisi muhtemelen gece
 boyunca (makineler kapalıyken) devam etmiş, bu sabahki rutin açılışta
 kendiliğinden temizlenmiş — alert'in `inactive` olması kazara, kasıtlı
 bir düzeltme değil. Bu, aşağıdaki MQTT bulgusundan bağımsız, ayrı bir not
