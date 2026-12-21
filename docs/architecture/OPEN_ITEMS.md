@@ -362,6 +362,22 @@ maddesi değil. Tam detay: `selfpark-backend-v0-main/docs/17-aralik-
 prometheus-errors.md`'nin Problem 1 "Güncelleme (2026-12-18, üçüncü tur)"
 bölümü.
 
+**2026-12-21 — k3s `observability` namespace'i tamamen kaldırıldı, CPU/RAM
+durumu kısmi:** Önceki turda sadece `replicas=0`'a çekilen çakışan ELK+
+Prometheus+Grafana+Tempo yığını bu kez tamamen kaldırıldı (8 Helm release
+uninstall, PVC'ler ve namespace silindi, filebeat lock dizinleri her iki
+node'da temizlendi). Bu, selfpark-backend'in kendi, zaten tamamlanmış
+(2025-12-09) observability hedef planıyla (tamamen docker-compose tabanlı)
+çelişmiyor — kaldırılan yığın bu projeye hiçbir zaman dahil edilmemişti,
+sadece çakışan bir ikinci kuruluştu. **Gözlemlenebilirlik (Prometheus,
+Grafana, Alertmanager, ELK) docker-compose üzerinden kesintisiz devam
+ediyor.** Canlı doğrulama: `ContainerCrashLooping` artık firing değil, ama
+`ContainerMemoryUsageHigh` hâlâ firing; boş RAM 321Mi→~850Mi arttı, swap
+hâlâ ~%90 dolu. **Durum kısmen çözüldü, tam değil** — host'un temel bellek
+kapasitesi sorunu duruyor. Tam detay: `selfpark-backend-v0-main/docs/17-
+aralik-prometheus-errors.md`'nin Problem 1 "Güncelleme (2026-12-21,
+dördüncü tur)" bölümü.
+
 **2026-12-21 — CameraWentStale canlı yakalandı + restart testi:** Alarm
 bu kez gerçekten `firing` halindeyken yakalandı (önceki turlarda sadece
 temizlenmiş geçmiş durum inceleniyordu). CAM-002'nin `/health`'i:
