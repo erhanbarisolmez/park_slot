@@ -361,3 +361,22 @@ amaçlı bir açıklama verildi — bu ortama uyarlama istenmedi, aksiyon
 maddesi değil. Tam detay: `selfpark-backend-v0-main/docs/17-aralik-
 prometheus-errors.md`'nin Problem 1 "Güncelleme (2026-12-18, üçüncü tur)"
 bölümü.
+
+**2026-12-21 — CameraWentStale canlı yakalandı + restart testi:** Alarm
+bu kez gerçekten `firing` halindeyken yakalandı (önceki turlarda sadece
+temizlenmiş geçmiş durum inceleniyordu). CAM-002'nin `/health`'i:
+`mqtt_connected: true` (yanıltıcı) ama `outbox_pending_count: 327`
+(~46dk'lık uptime'da birikmiş); CAM-001/CAM-003 aynı anda `0` — sorun
+CAM-002'ye özel. İlk bağlantı snapshot'ı BAŞARIYLA gönderilmiş
+(`06:40:30`, `ok=True`) — yani tıkanma bağlantı kurulumunda değil, ilk
+mesajdan sonra publish döngüsü sessizce kilitleniyor (bu andan sonra tek
+bir MQTT log satırı yok). **Kullanıcı onayıyla canlı müdahale:** CAM-002
+`kubectl delete pod` ile restart edildi; sonraki ~20dk kesintisiz
+izlemede (`/health` her 30sn) `outbox_pending_count` hiç tekrar
+birikmedi. **Yorum:** restart kök nedeni düzeltmiyor, sadece anlık
+kilitlenmeyi temizliyor — bug deterministik/her restart sonrası garanti
+tekrarlayan bir şey değil, muhtemelen belirli bir tetikleyiciye (TLS
+kesintisinin zamanlaması vb.) bağlı. Kod değişikliği hâlâ YAPILMADI,
+`is_connected()` tabanlı MQTT-publish watchdog önerisi hâlâ geçerli ADR
+adayı. Tam detay: `selfpark-backend-v0-main/docs/17-aralik-prometheus-
+errors.md`'nin Problem 2 "Güncelleme (2026-12-21)" bölümü.
