@@ -206,8 +206,43 @@ class MqttPublisher:
     def is_connected(self) -> bool:
         """C5: /health ve /metrics'in bilgi amaçlı raporlayabilmesi için - mqtt.enabled=false
         ya da client henüz kurulmadıysa False döner, aksi halde paho'nun kendi bağlantı
-        durumunu yansıtır."""
+        durumunu yansıtır.
+
+        UYARI (OI-gözlemlenen "connected-but-silent" bug'ı, 2026-12-21): bu bayrak
+        paho'nun İÇ durumudur, soketin fiilen çalıştığının KANITI değildir - yarı-açık
+        bir TCP bağlantısında (broker/ağ sessizce düşmüş ama ne RST ne de paho'nun
+        keepalive/PINGRESP zaman aşımı tetiklenmiş) bu metod süresiz olarak True
+        dönmeye devam edebilir, publish_slot_changed/publish_raw de buna güvenip
+        'kuyruğa alındı' (True) döner ama broker'dan PUBACK hiç gelmez. Bu yüzden
+        OutboxWorker, tek başına bu bayrağa değil, uçtan uca kanıta (outbox'ın
+        gerçekten boşalıp boşalmadığına, bkz. force_reconnect + Outbox.
+        oldest_pending_age_seconds) dayanan bir watchdog da çalıştırır."""
         return self._client is not None and self._client.is_connected()
+
+    def force_reconnect(self) -> None:
+        """OI (2026-12-21) - MQTT publish watchdog: is_connected() yukarıdaki
+        uyarıda açıklanan "connected-but-silent" durumu kendi başına fark
+        edemediği için, OutboxWorker outbox'ın uzun süredir boşalmadığını
+        (uçtan uca kanıt - PUBACK'ler gelmiyor) tespit ettiğinde bu metodu
+        çağırır. paho'nun `reconnect()`'i mevcut (muhtemelen ölü) soketi kapatıp
+        aynı parametrelerle senkron olarak yeniden bağlanmayı dener - bu, ne
+        olduğundan bağımsız olarak (gerçekten kopuk ya da sadece sessizce
+        tıkanmış) soketi sıfırdan, doğrulanmış bir duruma getirir. Ağ hâlâ
+        erişilemezse reconnect() exception fırlatabilir - bu normal, bir
+        sonraki watchdog tetiklemesi (veya paho'nun kendi arka plan reconnect
+        döngüsü) tekrar dener, burada yutulup loglanır (pipeline'ı durdurmaz,
+        modülün en üstteki "best-effort" ilkesiyle tutarlı)."""
+        if self._client is None:
+            return
+        try:
+            self._client.reconnect()
+            logger.warning(
+                "MQTT bağlantısı publish watchdog tarafından zorla yeniden kuruldu "
+                "(camera_code=%s) - outbox uzun süredir boşalmıyordu.",
+                self._settings.camera_code,
+            )
+        except Exception as e:
+            logger.error("MQTT zorla yeniden bağlanma başarısız: %s", e)
 
     def on_slot_change(self, _state: SlotState) -> None:
         """StateStore.on_change callback'i. Parametre olarak gelen tek slot

@@ -239,3 +239,21 @@ güncel durum notu eklendi, iki yanlış topic adı (`event.cameraSlotChanged.v1
 3. anomaly sapma topic'i (`anomaly.detection.event.metrics.v0`) eklendi.
 `KULLANIM.md` ve `limit.md` (kronolojik oturum günlüğü, dokunulmadı)
 denetlendi, `KULLANIM.md`'de değişiklik gerekmedi.
+
+**2026-12-21 — CAM-002 "connected-but-silent" MQTT watchdog eklendi
+(PR hazırlanıyor, `fix/cam-002-mqtt-publish-watchdog`):** Daha önce (ayrı
+bir dalda, `docs/open-items-prometheus-2026-12-17`) canlı yakalanan
+CameraWentStale/CAM-002 bulgusunun kök nedeni (`MqttPublisher.is_connected()`
+paho'nun kendi iç bayrağına güveniyor, yarı-açık/sessizce ölmüş bir soketi
+fark etmiyor — `services/mqtt_publisher.py`) için kod düzeltmesi yapıldı:
+`MqttPublisher.force_reconnect()` eklendi (paho `Client.reconnect()`'i
+çağırır); `OutboxWorker._check_mqtt_stall_watchdog` her tick'te
+`Outbox.oldest_pending_age_seconds()`'a bakar, eşik (varsayılan 120s,
+yeni `OutboxConfig.mqtt_stall_watchdog_seconds`) aşılırsa `is_connected()`'a
+bakmaksızın bağlantıyı zorla yeniler (throttle'lı - bağlantı toparlanana
+kadar her tick'te tekrarlamaz). 9 yeni birim testi eklendi (tetikleme,
+eşik altı, throttle, nothing-pending, gerçek `_run()` thread'i üzerinden
+uçtan uca), mevcut 188 testin tamamı geçti. **Henüz canlıya alınmadı/deploy
+edilmedi** — bu sadece kod değişikliği, bir sonraki adım branch+PR (merge
+YOK, kullanıcı onayı bekleniyor) ve CAM-002 pod'una manuel
+`docker build/deploy`.

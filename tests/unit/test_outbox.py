@@ -50,6 +50,11 @@ class FakePublisher:
         # onlara bağlı eski assertion'ları) bozmamak için.
         self.confidences_received: list = []
         self.slot_confidence_received: list = []
+        # OI (2026-12-21) - MQTT publish watchdog testleri için.
+        self.force_reconnect_calls = 0
+
+    def force_reconnect(self) -> None:
+        self.force_reconnect_calls += 1
 
     def publish_raw(self, slot_statuses: dict, confidences=None, epoch=None, bypass_dedup: bool = False) -> bool:
         self.calls.append(dict(slot_statuses))
@@ -607,6 +612,99 @@ def test_outbox_worker_ntp_check_exception_pauses_publishing(tmp_path):
                 break
             _time.sleep(0.01)
         assert worker._publishing_paused is True
+    finally:
+        worker.stop(timeout=1.0)
+
+
+def test_mqtt_watchdog_force_reconnects_when_oldest_pending_exceeds_threshold(tmp_path):
+    """OI (2026-12-21) - CAM-002'nin 'connected-but-silent' bug'ı: publisher
+    satırları kuyruğa almayı kabul ediyor (ack_immediately=False -> gerçek
+    client'ta PUBACK hiç gelmemiş senaryosu) ama hiçbiri gönderilmiş
+    sayılmıyor - en eski kayıt eşiği aştığında watchdog force_reconnect
+    çağırmalı, is_connected()'a hiç bakmadan."""
+    clock = make_clock(step=200.0)
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"), clock=clock)
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    publisher = FakePublisher(succeed=True, ack_immediately=False)
+    worker = OutboxWorker(outbox, publisher, mqtt_stall_watchdog_seconds=120.0)
+
+    worker._check_mqtt_stall_watchdog(now=1000.0)
+
+    assert publisher.force_reconnect_calls == 1
+
+
+def test_mqtt_watchdog_does_not_trigger_below_threshold(tmp_path):
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    publisher = FakePublisher(succeed=True, ack_immediately=False)
+    worker = OutboxWorker(outbox, publisher, mqtt_stall_watchdog_seconds=120.0)
+
+    worker._check_mqtt_stall_watchdog(now=0.0)
+
+    assert publisher.force_reconnect_calls == 0
+
+
+def test_mqtt_watchdog_does_not_trigger_when_nothing_pending(tmp_path):
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    publisher = FakePublisher(succeed=True, ack_immediately=False)
+    worker = OutboxWorker(outbox, publisher, mqtt_stall_watchdog_seconds=120.0)
+
+    worker._check_mqtt_stall_watchdog(now=0.0)
+
+    assert publisher.force_reconnect_calls == 0
+
+
+def test_mqtt_watchdog_does_not_trigger_when_outbox_draining_normally(tmp_path):
+    """Sağlıklı bağlantıda (ack_immediately=True) satırlar hemen 'gönderildi'
+    işaretlenir, oldest_pending_age_seconds None döner - watchdog hiç
+    tetiklenmemeli."""
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    publisher = FakePublisher(succeed=True, ack_immediately=True)
+    worker = OutboxWorker(outbox, publisher)
+    worker.flush_once()
+    assert outbox.pending_count() == 0
+
+    worker._check_mqtt_stall_watchdog(now=10_000.0)
+
+    assert publisher.force_reconnect_calls == 0
+
+
+def test_mqtt_watchdog_throttles_repeated_triggers(tmp_path):
+    """Bağlantı gerçekten toparlanana kadar her tick'te tekrar tekrar
+    reconnect() çağrılmamalı - en az eşik kadar beklenmeli."""
+    clock = make_clock(step=200.0)
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"), clock=clock)
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    publisher = FakePublisher(succeed=True, ack_immediately=False)
+    worker = OutboxWorker(outbox, publisher, mqtt_stall_watchdog_seconds=120.0)
+
+    worker._check_mqtt_stall_watchdog(now=1000.0)
+    worker._check_mqtt_stall_watchdog(now=1010.0)
+    assert publisher.force_reconnect_calls == 1
+
+    worker._check_mqtt_stall_watchdog(now=1000.0 + 120.0 + 1)
+    assert publisher.force_reconnect_calls == 2
+
+
+def test_outbox_worker_run_loop_triggers_mqtt_watchdog(tmp_path):
+    """Gerçek _run() döngüsü (thread), watchdog kontrolünü de çalıştırıyor mu -
+    diğer _run testleriyle aynı stil (gerçek thread + küçük poll_interval)."""
+    outbox = Outbox(db_path=str(tmp_path / "outbox.db"))
+    outbox.record_change(1, "OCCUPIED", 0.9)
+    publisher = FakePublisher(succeed=True, ack_immediately=False)
+    worker = OutboxWorker(
+        outbox, publisher, poll_interval=0.01, mqtt_stall_watchdog_seconds=0.01
+    )
+
+    worker.start()
+    try:
+        import time as _time
+        for _ in range(50):
+            if publisher.force_reconnect_calls > 0:
+                break
+            _time.sleep(0.01)
+        assert publisher.force_reconnect_calls > 0
     finally:
         worker.stop(timeout=1.0)
 

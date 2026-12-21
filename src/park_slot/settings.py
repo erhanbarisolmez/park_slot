@@ -105,6 +105,12 @@ class OutboxConfig(BaseModel):
     ntp_server: str = "pool.ntp.org"
     ntp_drift_threshold_seconds: float = 5.0
     ntp_check_interval_seconds: float = 300.0
+    # OI (2026-12-21) - MQTT publish watchdog: CAM-002'de canlı gözlemlenen
+    # "connected-but-silent" bug'ı (bkz. services/mqtt_publisher.py
+    # MqttPublisher.is_connected docstring'i) - en eski bekleyen outbox satırı
+    # bu kadar süredir PUBACK alamıyorsa, is_connected() True dese bile
+    # bağlantı zorla yenilenir (bkz. OutboxWorker._check_mqtt_stall_watchdog).
+    mqtt_stall_watchdog_seconds: float = 120.0
 
 
 class WatchdogConfig(BaseModel):
