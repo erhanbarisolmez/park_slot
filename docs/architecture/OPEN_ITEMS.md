@@ -257,3 +257,23 @@ uçtan uca), mevcut 188 testin tamamı geçti. **Henüz canlıya alınmadı/depl
 edilmedi** — bu sadece kod değişikliği, bir sonraki adım branch+PR (merge
 YOK, kullanıcı onayı bekleniyor) ve CAM-002 pod'una manuel
 `docker build/deploy`.
+
+**2026-12-21 (devam) — selfpark-backend host'unda kronik bellek/swap
+sorunu için hibrit plan uygulandı, kafka-connect OOM kök nedeni
+doğrulandı (AÇIK, PR #84 draft):** Host (`erhanbarisolmez`) kronik
+swap doluluğu için M0-M3 kilometre taşlı bir plan tamamlandı (PSI tabanlı
+teşhis, `systemd-oomd` cgroup slice'ları, JVM bellek ayarları, korumalı
+swap temizliği timer'ı — PR #79-#83, #79 hariç hepsi merge edildi). M3
+sırasında kafka-connect'te bağımsız bir sorun bulundu: 9 Elasticsearch
+sink task'ından 4'ü kronik OOM ile düşüyordu. **Kök neden kesin olarak
+doğrulandı: MQTT mesaj birikimi DEĞİL** — 7 kaynak topic'ten 6'sı
+tamamen boş (0 mesaj), 9 task'ın SSL/consumer/ES-bulk buffer'larını aynı
+anda kurmaya çalışmasının yol açtığı başlangıç anı yarışı (race). PR #84
+(draft, merge edilmedi) `MaxDirectMemorySize` ekledi — tek başına yarışı
+çözmedi (kapasite tavanı değil eşzamanlılık sorunu olduğunu doğruladı),
+kademeli restart ile 4/9 task RUNNING'e getirildi, 5'i kaldı — oturum bu
+noktada kesildi, tam detay `selfpark-backend-v0-main/docs/
+17-aralik-prometheus-errors.md` "Güncelleme (2026-12-21, altıncı tur)".
+**Durum: AÇIK**, bir sonraki oturumda kademeli restart'ı bitirip host-
+seviyesi otomatik bir systemd timer'a dönüştürme planlanıyor (plan dosyası
+oturumda mevcut, henüz bu repoya taşınmadı).
