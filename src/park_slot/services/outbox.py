@@ -288,10 +288,25 @@ class OutboxWorker:
         ntp_drift_threshold_seconds: float = 5.0,
         ntp_check_interval_seconds: float = 300.0,
         ntp_check_fn: Callable[[str, float], bool] = check_clock_sync,
+        mqtt_stall_watchdog_seconds: float = 120.0,
     ):
         self._outbox = outbox
         self._publisher = publisher
         self._poll_interval = poll_interval
+        # OI (2026-12-21) - MQTT publish watchdog: CAM-002'de canlı gözlemlenen
+        # "connected-but-silent" bug'ının (bkz. MqttPublisher.is_connected
+        # docstring'i) kök nedeni düzeltmiyor (paho'nun kendi algılama
+        # sınırlaması) ama uçtan uca bir kanıta dayanarak kendi kendini
+        # iyileştiriyor: is_connected() True dese bile, en eski bekleyen
+        # satır bu kadar süredir PUBACK alamıyorsa bağlantı fiilen ölü
+        # sayılır ve zorla yenilenir. 120s varsayılanı, kameranın kendi
+        # frame-freeze watchdog'uyla (WatchdogConfig.stale_after_seconds)
+        # aynı büyüklük mertebesinde - normal TLS kesinti/reconnect
+        # döngülerinden (paho kendi kendine birkaç saniyede toparlar) belirgin
+        # şekilde uzun, CameraWentStale alarmının tetiklenmesinden belirgin
+        # şekilde kısa.
+        self._mqtt_stall_watchdog_seconds = mqtt_stall_watchdog_seconds
+        self._last_watchdog_reconnect_at = 0.0
         self._retention_days = retention_days
         self._purge_every_n_ticks = max(1, int(3600 / poll_interval))
         # ADR-008 Seçenek 3, (b) bacağı: reconnect/restart'a bağlı snapshot
@@ -347,6 +362,25 @@ class OutboxWorker:
                 return False
 
         return True
+
+    def _check_mqtt_stall_watchdog(self, now: float) -> None:
+        """OI (2026-12-21) - bkz. __init__'teki mqtt_stall_watchdog_seconds
+        docstring'i. `now`, çağıranın (_run) `time.monotonic()` değeri -
+        throttle (`_last_watchdog_reconnect_at`) için kullanılır, böylece
+        bağlantı gerçekten yeniden kurulup PUBACK'ler akmaya başlayana kadar
+        her tick'te tekrar tekrar reconnect() çağrılmaz."""
+        oldest_age = self._outbox.oldest_pending_age_seconds()
+        if oldest_age is None or oldest_age <= self._mqtt_stall_watchdog_seconds:
+            return
+        if now - self._last_watchdog_reconnect_at < self._mqtt_stall_watchdog_seconds:
+            return
+        self._last_watchdog_reconnect_at = now
+        logger.warning(
+            "MQTT publish watchdog tetiklendi: en eski bekleyen kayıt %.0fs'dir "
+            "gönderilemiyor (eşik=%.0fs) - bağlantı zorla yenileniyor.",
+            oldest_age, self._mqtt_stall_watchdog_seconds,
+        )
+        self._publisher.force_reconnect()
 
     def snapshot_once(self) -> bool:
         """ADR-008 periyodik reconciliation: outbox'taki durumdan BAĞIMSIZ
@@ -415,6 +449,11 @@ class OutboxWorker:
                 self.flush_once()
             except Exception as e:
                 logger.error("Outbox flush hatası: %s", e)
+
+            try:
+                self._check_mqtt_stall_watchdog(now)
+            except Exception as e:
+                logger.error("MQTT publish watchdog kontrolü başarısız: %s", e)
 
             if now - last_purge_at >= purge_interval:
                 last_purge_at = now

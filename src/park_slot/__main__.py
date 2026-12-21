@@ -175,6 +175,7 @@ def main():
             ntp_server=settings.outbox.ntp_server,
             ntp_drift_threshold_seconds=settings.outbox.ntp_drift_threshold_seconds,
             ntp_check_interval_seconds=settings.outbox.ntp_check_interval_seconds,
+            mqtt_stall_watchdog_seconds=settings.outbox.mqtt_stall_watchdog_seconds,
         )
         outbox_worker.start()
 

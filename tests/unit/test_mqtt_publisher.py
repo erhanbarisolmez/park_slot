@@ -16,16 +16,25 @@ class _FakeMessageInfo:
 class FakeMqttClient:
     """Gerçek paho-mqtt Client'ın yerine geçen, yayınları bellekte tutan sahte client."""
 
-    def __init__(self, raise_on_publish: bool = False, connected: bool = True):
+    def __init__(self, raise_on_publish: bool = False, connected: bool = True, raise_on_reconnect: bool = False):
         self.published: list[tuple[str, str, int]] = []
         self._raise_on_publish = raise_on_publish
         self._connected = connected
+        self._raise_on_reconnect = raise_on_reconnect
         self.on_connect = None
         self.on_publish = None
         self._next_mid = 1
+        self.reconnect_calls = 0
 
     def is_connected(self) -> bool:
         return self._connected
+
+    def reconnect(self) -> None:
+        """OI (2026-12-21) - MqttPublisher.force_reconnect'in çağırdığı,
+        gerçek paho Client.reconnect()'in yerine geçen sahte metod."""
+        self.reconnect_calls += 1
+        if self._raise_on_reconnect:
+            raise RuntimeError("ağ erişilemez")
 
     def publish(self, topic: str, payload: str, qos: int = 1):
         if self._raise_on_publish:
@@ -82,6 +91,36 @@ def test_is_connected_false_when_disabled():
     publisher = MqttPublisher(make_settings(enabled=False), camera_id="cam1", state_store=None)
 
     assert publisher.is_connected() is False
+
+
+def test_force_reconnect_calls_client_reconnect():
+    """OI (2026-12-21) - MQTT publish watchdog'un çağırdığı metod: is_connected()
+    'connected-but-silent' durumunda hâlâ True dese bile, force_reconnect
+    paho'nun reconnect()'ini çağırmalı."""
+    client = FakeMqttClient(connected=True)
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+
+    publisher.force_reconnect()
+
+    assert client.reconnect_calls == 1
+
+
+def test_force_reconnect_swallows_exception():
+    """Ağ hâlâ erişilemezse reconnect() exception fırlatabilir - bu pipeline'ı
+    durdurmamalı, sadece loglanıp yutulmalı (modülün best-effort ilkesi)."""
+    client = FakeMqttClient(connected=True, raise_on_reconnect=True)
+    publisher = MqttPublisher(make_settings(), camera_id="cam1", state_store=None, client=client)
+
+    publisher.force_reconnect()  # exception fırlatmamalı
+
+    assert client.reconnect_calls == 1
+
+
+def test_force_reconnect_noop_when_disabled():
+    """mqtt.enabled=false ise client hiç yok - force_reconnect sessizce no-op olmalı."""
+    publisher = MqttPublisher(make_settings(enabled=False), camera_id="cam1", state_store=None)
+
+    publisher.force_reconnect()  # exception fırlatmamalı/no-op
 
 
 def test_publish_includes_unknown_slots():
