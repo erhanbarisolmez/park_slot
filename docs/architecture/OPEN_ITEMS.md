@@ -257,3 +257,96 @@ uçtan uca), mevcut 188 testin tamamı geçti. **Henüz canlıya alınmadı/depl
 edilmedi** — bu sadece kod değişikliği, bir sonraki adım branch+PR (merge
 YOK, kullanıcı onayı bekleniyor) ve CAM-002 pod'una manuel
 `docker build/deploy`.
+
+**2026-12-21 (devam) — selfpark-backend host'unda kronik bellek/swap
+sorunu için hibrit plan uygulandı, kafka-connect OOM kök nedeni
+doğrulandı (AÇIK, PR #84 draft):** Host (`erhanbarisolmez`) kronik
+swap doluluğu için M0-M3 kilometre taşlı bir plan tamamlandı (PSI tabanlı
+teşhis, `systemd-oomd` cgroup slice'ları, JVM bellek ayarları, korumalı
+swap temizliği timer'ı — PR #79-#83, #79 hariç hepsi merge edildi). M3
+sırasında kafka-connect'te bağımsız bir sorun bulundu: 9 Elasticsearch
+sink task'ından 4'ü kronik OOM ile düşüyordu. **Kök neden kesin olarak
+doğrulandı: MQTT mesaj birikimi DEĞİL** — 7 kaynak topic'ten 6'sı
+tamamen boş (0 mesaj), 9 task'ın SSL/consumer/ES-bulk buffer'larını aynı
+anda kurmaya çalışmasının yol açtığı başlangıç anı yarışı (race). PR #84
+(draft, merge edilmedi) `MaxDirectMemorySize` ekledi — tek başına yarışı
+çözmedi (kapasite tavanı değil eşzamanlılık sorunu olduğunu doğruladı),
+kademeli restart ile 4/9 task RUNNING'e getirildi, 5'i kaldı — oturum bu
+noktada kesildi, tam detay `selfpark-backend-v0-main/docs/
+17-aralik-prometheus-errors.md` "Güncelleme (2026-12-21, altıncı tur)".
+**Durum: AÇIK**, bir sonraki oturumda kademeli restart'ı bitirip host-
+seviyesi otomatik bir systemd timer'a dönüştürme planlanıyor (plan dosyası
+oturumda mevcut, henüz bu repoya taşınmadı).
+
+**2026-12-22 (yedinci tur) — gerçek kök neden bulundu: vestigial duplicate
+connector, kod fix'i açıldı (AÇIK, PR selfpark-backend#85):** Önceki turun
+"iki connector aynı topic'i okuyor ama kasıtlı tasarım, silinemez" notu
+**yanlış çıktı** — canlı Elasticsearch sorgusuyla aynı 4 mesajın iki farklı
+doküman ID şemasıyla aynı index'e iki kere yazıldığı doğrulandı. Gerçek
+sebep: `application.yml`'de `smartlock-anomaly-sensor-data` topic'i zaten
+auto-bind ile bağlıyken, ayrıca aynı topic'e işaret eden elle-tanımlı bir
+`definitions.smartlock-anomaly-sensor` override bloğu vardı; bu bloğun
+vaat ettiği farklı `index-name` hiçbir zaman gerçek connector config'ine
+yansımıyordu (ilgili builder sınıfının "alias ile çözülür" yorumuna
+rağmen alias kodu hiç yazılmamış). Connector'ı REST API'den silmek kalıcı
+olmadı — backend'in kendi 5dk'lık self-healing reconciler'ı (Aralık 2025'te
+eklenmiş) onu sürekli geri yaratıyordu. Kalıcı fix: bu override bloğu
+`application.yml`'den kaldırıldı (selfpark-backend PR #85, henüz merge
+onayı bekliyor). Sonuç: 9 task 7'ye düştü, kademeli restart ile en iyi
+6/7 RUNNING gözlemlendi ama durağan-durum bellek baskısı yüzünden stabil
+değil (bir süre sonra kendiliğinden 5/7'ye düştü) — **host'un genel bellek
+tavanı hâlâ AÇIK**, PR #85 merge+deploy sonrası bir sonraki oturuma
+bırakılan seçenekler: host RAM yükseltmesi, diğer servislerin
+mem_limit'lerini daha da sıkmak, veya kademeli restart'ı otomatikleştiren
+systemd timer. Tam detay: `selfpark-backend-v0-main/docs/
+17-aralik-prometheus-errors.md` "Güncelleme (2026-12-22, yedinci tur)".
+
+**2026-12-22 (sekizinci tur) — `-Xmx` artırmadan task sayısı azaltıldı,
+iki topic tek connector'da birleştirildi (PR selfpark-backend#86, merge
+edildi + deploy edildi):** Kronik FAILED olan `anomaly-detection-v0` ve
+`smartlock-anomaly-detection-v0` task'ları, backend'in topic registry'sine
+çoklu-topic desteği eklenerek (`sourceTopicRef` artık virgülle ayrılmış
+liste olabiliyor, auto-bind bu topic'leri artık hariç tutuyor) tek
+`elasticsearch-sink-merged-anomaly-detection` connector'ında birleştirildi.
+Toplam task sayısı 7'den 6'ya düştü, FAILED oranı %71 RUNNING'den %83
+RUNNING'e çıktı (5/6 stabil, hangi task'ın düştüğü turdan tura değişen bir
+"resürs taşı" paterni var ama container hiç OOM-kill olmadı). **Durum:
+AÇIK ama ölçülebilir ilerleme devam ediyor** — aynı birleştirme deseni
+diğer topic çiftlerine de uygulanabilir. Tam detay: `selfpark-backend-
+v0-main/docs/17-aralik-prometheus-errors.md` "Güncelleme (2026-12-22,
+sekizinci tur)".
+
+**2026-12-22 (dokuzuncu tur) — `-Xmx` temkinli artırıldı (mem_limit
+sabit), ilk kez soğuk başlangıçta 6/6:** 18 Aralık'ın aksine `mem_limit`
+3g'de sabit tutulup sadece kafka-connect'in heap'i `-Xmx2G`'den
+`-Xmx2304M`'ye (+256M) nudge edildi. Sonuç: recreate sonrası ilk kez hiç
+manuel staggered restart yapılmadan, tüm 6 task aynı anda 6/6 RUNNING
+geldi, container hiç OOMKilled olmadı. **Güncelleme: 20dk 29sn
+kesintisiz 6/6 doğrulandı** (swap yavaşça %57→%62.5'e çıktı ama endişe
+verici değil) - tek seferlik şans değil, tekrarlanabilir bir iyileşme.
+Tam detay: `selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
+"Güncelleme (2026-12-22, dokuzuncu tur)".
+
+**2026-12-22 (onuncu tur) — ASIL kök neden bulundu ve düzeltildi, Problem 1
+pratikte ÇÖZÜLDÜ (Restart 1):** Salt-okunur bellek/swap kök-neden
+analizinin yan ürünü olarak gerçek kök neden bulundu — kafka-connect'in
+connector-level consumer/producer/admin Kafka client'ları PLAINTEXT ile
+SASL_SSL-only broker'a bağlanmaya çalışıyordu (container açılışından beri
+sürekli ~11-12/sn SSL handshake failure). Round 6-9'daki "heap yetersiz"
+teşhisleri bu gerçek nedenin yan etkilerini gözlemliyormuş. Worker-level
+`consumer.*`/`producer.*`/`admin.*` prefix'li SASL_SSL config'i eklendi
+(`mem_limit`/`-Xmx`'e dokunulmadan), kullanıcı onayıyla sadece
+kafka-connect recreate edildi. **Sonuç: SSL handshake failure 0'a düştü,
+6 `connect-elasticsearch-sink-*` consumer group'u ilk kez oluştu, CPU
+~%125→%1, bellek ~%99.9→%28, swap→0, ES veri bütünlüğü korundu
+(254=254), 40+ dakika kesintisiz 6/6 RUNNING.** Haftalardır süren
+"musical chairs" OOM/restart sorununun gerçek nedeni heap undersizing
+değil, bu SSL retry storm'uymuş. **Durum: Problem 1 pratikte ÇÖZÜLDÜ.**
+Açık takip (acil değil): (1) `docker-compose-monitoring.yml`/`.gitignore`
+değişiklikleri şu an sadece diskte — henüz branch+PR'a taşınmadı, (2) 24
+saatlik NMT diff'i bekliyor (baseline alındı). Round 8'in (PR #86, topic
+birleştirme) bu fix ışığında "gerekli olup olmadığı" soruldu — zararsız
+ve kalıcı olduğu için kullanıcı kararıyla geri alınmadı. Tam detay:
+`selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
+"Güncelleme (2026-12-22, onuncu tur)".
+"Güncelleme (2026-12-22, dokuzuncu tur)".
