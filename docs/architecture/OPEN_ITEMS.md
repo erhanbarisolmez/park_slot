@@ -315,3 +315,13 @@ AÇIK ama ölçülebilir ilerleme devam ediyor** — aynı birleştirme deseni
 diğer topic çiftlerine de uygulanabilir. Tam detay: `selfpark-backend-
 v0-main/docs/17-aralik-prometheus-errors.md` "Güncelleme (2026-12-22,
 sekizinci tur)".
+
+**2026-12-22 (dokuzuncu tur) — `-Xmx` temkinli artırıldı (mem_limit
+sabit), ilk kez soğuk başlangıçta 6/6:** 18 Aralık'ın aksine `mem_limit`
+3g'de sabit tutulup sadece kafka-connect'in heap'i `-Xmx2G`'den
+`-Xmx2304M`'ye (+256M) nudge edildi. Sonuç: recreate sonrası ilk kez hiç
+manuel staggered restart yapılmadan, tüm 6 task aynı anda 6/6 RUNNING
+geldi, container hiç OOMKilled olmadı. Kısa vadede (~2.5dk) doğrulandı,
+uzun vadeli etkisi pasif izlemeyle takip ediliyor. Tam detay:
+`selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
+"Güncelleme (2026-12-22, dokuzuncu tur)".
