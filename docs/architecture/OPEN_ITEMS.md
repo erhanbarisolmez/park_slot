@@ -326,3 +326,27 @@ kesintisiz 6/6 doğrulandı** (swap yavaşça %57→%62.5'e çıktı ama endişe
 verici değil) - tek seferlik şans değil, tekrarlanabilir bir iyileşme.
 Tam detay: `selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
 "Güncelleme (2026-12-22, dokuzuncu tur)".
+
+**2026-12-22 (onuncu tur) — ASIL kök neden bulundu ve düzeltildi, Problem 1
+pratikte ÇÖZÜLDÜ (Restart 1):** Salt-okunur bellek/swap kök-neden
+analizinin yan ürünü olarak gerçek kök neden bulundu — kafka-connect'in
+connector-level consumer/producer/admin Kafka client'ları PLAINTEXT ile
+SASL_SSL-only broker'a bağlanmaya çalışıyordu (container açılışından beri
+sürekli ~11-12/sn SSL handshake failure). Round 6-9'daki "heap yetersiz"
+teşhisleri bu gerçek nedenin yan etkilerini gözlemliyormuş. Worker-level
+`consumer.*`/`producer.*`/`admin.*` prefix'li SASL_SSL config'i eklendi
+(`mem_limit`/`-Xmx`'e dokunulmadan), kullanıcı onayıyla sadece
+kafka-connect recreate edildi. **Sonuç: SSL handshake failure 0'a düştü,
+6 `connect-elasticsearch-sink-*` consumer group'u ilk kez oluştu, CPU
+~%125→%1, bellek ~%99.9→%28, swap→0, ES veri bütünlüğü korundu
+(254=254), 40+ dakika kesintisiz 6/6 RUNNING.** Haftalardır süren
+"musical chairs" OOM/restart sorununun gerçek nedeni heap undersizing
+değil, bu SSL retry storm'uymuş. **Durum: Problem 1 pratikte ÇÖZÜLDÜ.**
+Açık takip (acil değil): (1) `docker-compose-monitoring.yml`/`.gitignore`
+değişiklikleri şu an sadece diskte — henüz branch+PR'a taşınmadı, (2) 24
+saatlik NMT diff'i bekliyor (baseline alındı). Round 8'in (PR #86, topic
+birleştirme) bu fix ışığında "gerekli olup olmadığı" soruldu — zararsız
+ve kalıcı olduğu için kullanıcı kararıyla geri alınmadı. Tam detay:
+`selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
+"Güncelleme (2026-12-22, onuncu tur)".
+"Güncelleme (2026-12-22, dokuzuncu tur)".
