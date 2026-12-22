@@ -258,6 +258,28 @@ edilmedi** — bu sadece kod değişikliği, bir sonraki adım branch+PR (merge
 YOK, kullanıcı onayı bekleniyor) ve CAM-002 pod'una manuel
 `docker build/deploy`.
 
+**Güncelleme (2026-12-22) — bayat not düzeltmesi: PR #48 merge+deploy
+edildi, watchdog bugün canlıda fiilen tetiklendi:** Yukarıdaki not artık
+bayat — `fix/cam-002-mqtt-publish-watchdog` branch'i **PR #48 ile 2026-12-21
+tarihinde merge edildi**, GitHub Actions otomasyonu yeni image'ı build edip
+3 kamera manifest'ini de (`k8s/cam1.yaml`/`cam2.yaml`/`cam3.yaml`) o commit'in
+SHA'sıyla (`9ca32008ac736baa78f748fdbad673d508339508`) güncelledi — `kubectl`
+ile doğrulandı, 3 pod da bu image'da `1/1 Running`. **Watchdog bugün
+(2026-12-22) canlıda fiilen tetiklendi:** CAM-002 loglarında `04:29:57` ve
+`04:31:58` UTC'de "MQTT publish watchdog tetiklendi: en eski bekleyen kayıt
+57517s/57638s'dir gönderilemiyor (eşik=120s)" uyarıları + bağlantının zorla
+yenilendiği kaydı; `04:33:10`'da başarılı snapshot (`ok=True`), sonraki
+periyodik snapshot'lar (`05:07`, `05:37`) da sağlıklı. Yani watchdog ~16
+saatlik gerçek bir stall'ı yakalayıp kendiliğinden kurtardı — tasarlandığı
+gibi çalışıyor. **Ama bu bir kök-neden fix'i DEĞİL, bir güvenlik ağı:**
+`MqttPublisher.is_connected()`'ın paho'nun ölü soketi fark etmemesi hâlâ
+kodda duruyor, sadece artık tespit edilip otomatik kurtarılıyor — kök neden
+bilinçli olarak açık bırakıldı (paho'nun kendisini değiştirmek ayrı/daha
+büyük bir iş). Şu an Prometheus'ta 3 kamera da taze (110-162sn), hiçbir
+`CameraWentStale` alert'i firing değil. Detay:
+`selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md` Problem 2
+bölümü.
+
 **2026-12-21 (devam) — selfpark-backend host'unda kronik bellek/swap
 sorunu için hibrit plan uygulandı, kafka-connect OOM kök nedeni
 doğrulandı (AÇIK, PR #84 draft):** Host (`erhanbarisolmez`) kronik
