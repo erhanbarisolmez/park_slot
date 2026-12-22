@@ -321,7 +321,8 @@ sabit), ilk kez soğuk başlangıçta 6/6:** 18 Aralık'ın aksine `mem_limit`
 3g'de sabit tutulup sadece kafka-connect'in heap'i `-Xmx2G`'den
 `-Xmx2304M`'ye (+256M) nudge edildi. Sonuç: recreate sonrası ilk kez hiç
 manuel staggered restart yapılmadan, tüm 6 task aynı anda 6/6 RUNNING
-geldi, container hiç OOMKilled olmadı. Kısa vadede (~2.5dk) doğrulandı,
-uzun vadeli etkisi pasif izlemeyle takip ediliyor. Tam detay:
-`selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
+geldi, container hiç OOMKilled olmadı. **Güncelleme: 20dk 29sn
+kesintisiz 6/6 doğrulandı** (swap yavaşça %57→%62.5'e çıktı ama endişe
+verici değil) - tek seferlik şans değil, tekrarlanabilir bir iyileşme.
+Tam detay: `selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
 "Güncelleme (2026-12-22, dokuzuncu tur)".
