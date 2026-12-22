@@ -300,3 +300,18 @@ bırakılan seçenekler: host RAM yükseltmesi, diğer servislerin
 mem_limit'lerini daha da sıkmak, veya kademeli restart'ı otomatikleştiren
 systemd timer. Tam detay: `selfpark-backend-v0-main/docs/
 17-aralik-prometheus-errors.md` "Güncelleme (2026-12-22, yedinci tur)".
+
+**2026-12-22 (sekizinci tur) — `-Xmx` artırmadan task sayısı azaltıldı,
+iki topic tek connector'da birleştirildi (PR selfpark-backend#86, merge
+edildi + deploy edildi):** Kronik FAILED olan `anomaly-detection-v0` ve
+`smartlock-anomaly-detection-v0` task'ları, backend'in topic registry'sine
+çoklu-topic desteği eklenerek (`sourceTopicRef` artık virgülle ayrılmış
+liste olabiliyor, auto-bind bu topic'leri artık hariç tutuyor) tek
+`elasticsearch-sink-merged-anomaly-detection` connector'ında birleştirildi.
+Toplam task sayısı 7'den 6'ya düştü, FAILED oranı %71 RUNNING'den %83
+RUNNING'e çıktı (5/6 stabil, hangi task'ın düştüğü turdan tura değişen bir
+"resürs taşı" paterni var ama container hiç OOM-kill olmadı). **Durum:
+AÇIK ama ölçülebilir ilerleme devam ediyor** — aynı birleştirme deseni
+diğer topic çiftlerine de uygulanabilir. Tam detay: `selfpark-backend-
+v0-main/docs/17-aralik-prometheus-errors.md` "Güncelleme (2026-12-22,
+sekizinci tur)".
