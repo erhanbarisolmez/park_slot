@@ -277,3 +277,26 @@ noktada kesildi, tam detay `selfpark-backend-v0-main/docs/
 **Durum: AÇIK**, bir sonraki oturumda kademeli restart'ı bitirip host-
 seviyesi otomatik bir systemd timer'a dönüştürme planlanıyor (plan dosyası
 oturumda mevcut, henüz bu repoya taşınmadı).
+
+**2026-12-22 (yedinci tur) — gerçek kök neden bulundu: vestigial duplicate
+connector, kod fix'i açıldı (AÇIK, PR selfpark-backend#85):** Önceki turun
+"iki connector aynı topic'i okuyor ama kasıtlı tasarım, silinemez" notu
+**yanlış çıktı** — canlı Elasticsearch sorgusuyla aynı 4 mesajın iki farklı
+doküman ID şemasıyla aynı index'e iki kere yazıldığı doğrulandı. Gerçek
+sebep: `application.yml`'de `smartlock-anomaly-sensor-data` topic'i zaten
+auto-bind ile bağlıyken, ayrıca aynı topic'e işaret eden elle-tanımlı bir
+`definitions.smartlock-anomaly-sensor` override bloğu vardı; bu bloğun
+vaat ettiği farklı `index-name` hiçbir zaman gerçek connector config'ine
+yansımıyordu (ilgili builder sınıfının "alias ile çözülür" yorumuna
+rağmen alias kodu hiç yazılmamış). Connector'ı REST API'den silmek kalıcı
+olmadı — backend'in kendi 5dk'lık self-healing reconciler'ı (Aralık 2025'te
+eklenmiş) onu sürekli geri yaratıyordu. Kalıcı fix: bu override bloğu
+`application.yml`'den kaldırıldı (selfpark-backend PR #85, henüz merge
+onayı bekliyor). Sonuç: 9 task 7'ye düştü, kademeli restart ile en iyi
+6/7 RUNNING gözlemlendi ama durağan-durum bellek baskısı yüzünden stabil
+değil (bir süre sonra kendiliğinden 5/7'ye düştü) — **host'un genel bellek
+tavanı hâlâ AÇIK**, PR #85 merge+deploy sonrası bir sonraki oturuma
+bırakılan seçenekler: host RAM yükseltmesi, diğer servislerin
+mem_limit'lerini daha da sıkmak, veya kademeli restart'ı otomatikleştiren
+systemd timer. Tam detay: `selfpark-backend-v0-main/docs/
+17-aralik-prometheus-errors.md` "Güncelleme (2026-12-22, yedinci tur)".
