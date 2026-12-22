@@ -372,3 +372,31 @@ ve kalıcı olduğu için kullanıcı kararıyla geri alınmadı. Tam detay:
 `selfpark-backend-v0-main/docs/17-aralik-prometheus-errors.md`
 "Güncelleme (2026-12-22, onuncu tur)".
 "Güncelleme (2026-12-22, dokuzuncu tur)".
+
+**2026-12-22 (on birinci tur) — Tüm kod tabanının mimari/platform
+değerlendirmesi tek dokümanda toplandı (selfpark-backend PR #89, merge
+edildi):** Kullanıcı isteğiyle `selfpark-backend-v0-main/docs/
+SYSTEM_ARCHITECTURE_ASSESSMENT.md` oluşturuldu — selfpark-backend (38
+controller) + park_slot + platform için önce API/endpoint bazında
+Fonksiyonel envanter (A.1-A.9), ardından Non-Fonksiyonel değerlendirme
+(B.1-B.7), her ikisi 1-10 puan + gerekçe ve karşılıklı çapraz referansla.
+4 paralel araştırma ajanının ham envanteri (REST/Kafka/MQTT-WS/edge+CI-CD+k8s)
++ bu oturumdaki birikmiş platform kanıtı + mevcut `ADR_DOCUMENTS.md`/
+`ARCHITECTURE_GAP_ANALYSIS.md`/bu dosya sentezlendi. **Önemli not — yeni
+bulgu DEĞİL:** Yeni dokümanın B.1/Bölüm D'sinde "permitAll" olarak
+işaretlediği `/api/v1/invoice/**`, `/api/v1/balance/**`,
+`/api/v1/parkEntry/**`, `/api/v1/parkExit/**` genişliği, bu dosyadaki
+**OI-B**'nin (satır 34) zaten bilinen ve kullanıcının 2026-12-17'de
+"böyle dursun, kendisi yazana kadar bir daha SORULMASIN" dediği bulgunun
+aynısı — yeni doküman bunu bağımsız olarak (kod okuyarak) yeniden
+keşfetti ama bu bilerek-ertelenmiş kararı değiştirmiyor, OI-B tekrar
+gündeme getirilmedi. Dokümanın diğer gözlemleri (Spark batch analyzer'
+larının muhtemelen hiç çalışmaması — hardcoded `localhost:9092` + yanlış
+topic adları, Kafka topic'lerinin muhtemelen hep 1 partition'da olması,
+`DLQManagementController`'ın path-matcher'ında olası `/` eksikliği, 7 boş
+Kafka Streams iskelet sınıfı, `test/` paketindeki placeholder controller'
+ların hâlâ prod'da routable olması) bu turda **ilk kez** ortaya çıktı,
+hiçbir dokümanda daha önce iz yok — aksiyon kararı kullanıcıya bırakıldı,
+bu dosyaya yeni bir OI-* maddesi olarak AÇILMADI (kullanıcı henüz talimat
+vermedi). GAP#26 (timestamp semantiği) ve misafir WS erişimi kararı
+zaten bilinen açık maddeler olarak aynen referans verildi, değişmedi.
