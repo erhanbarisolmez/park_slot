@@ -400,3 +400,41 @@ hiçbir dokümanda daha önce iz yok — aksiyon kararı kullanıcıya bırakıl
 bu dosyaya yeni bir OI-* maddesi olarak AÇILMADI (kullanıcı henüz talimat
 vermedi). GAP#26 (timestamp semantiği) ve misafir WS erişimi kararı
 zaten bilinen açık maddeler olarak aynen referans verildi, değişmedi.
+
+**2026-12-22 (on ikinci tur) — GAP#26 production seviyesinde çözüldü,
+`producedAt` alanı eklendi:** Kullanıcı açıkça bu GAP'i (ve sadece bunu —
+OI-B/PR#14 bilerek kapsam dışı bırakıldı, permitAll kararı dokunulmadan
+korundu) seçip "production seviyesinde çözelim" dedi. Uygulama: `timestamp`
+alanına DOKUNULMADI (mevcut producer'a-göre-tutarsız anlamı korunuyor, hiçbir
+tüketici kırılmadı); bunun yerine 13 Avro şemasının hepsine (`AnomalyDetectedEvent`,
+`LockOperationEvent`, `SensorDataEvent`, `SmsEvent`, `selfpark/{CameraDetectionEvent,
+CameraSlotChangedEvent,ParkEntryEvent,ParkExitEvent,PhysicalGroupStatusChangedEvent}`,
+`smartlock/{LockBoxEvent,LockDeviceEvent,PaymentEvent,TransactionEvent}`) nullable/
+default-null yeni bir `producedAt` alanı eklendi, `Event.java`'ya `default
+Instant getProducedAt()` eklendi (abstract değil, geriye dönük kırılma yok).
+İlk taramada ~19-20 çağrı noktası tahmin edilmişti, gerçek sayım **50**
+(`LockBoxEventPublisherService` 10, `LockDeviceEventPublisherService` 8,
+`PaymentEventPublisherService` 8, `TransactionEventPublisherService` 5, geri
+kalanı 1-2'şer) — hepsine `.setTimestamp(...)`'in hemen altına
+`.setProducedAt(Instant.now())` eklendi (4 converter'da import tutarlılığı
+için `java.time.Instant.now()` tam nitelikli). `AnomalyAlertService`'teki tek
+`.setTimestamp` çağrısı tamamen yorum satırı/ölü kod olduğu için dokunulmadı.
+`mvn compile` temiz, Avro codegen `getProducedAt()`/`setProducedAt()`'ı
+doğru üretti (doğrulandı). `CameraDetectionEventConverterTest`'e `producedAt`'ın
+`timestamp`'ten bağımsız, dönüştürme anındaki `Instant.now()`'a eşit olduğunu
+kanıtlayan yeni bir test eklendi (6/6 geçti). Tam `mvn test`: 297 test
+(296 önceki taban + 1 yeni), 1 failure/36 error — hepsi bu değişiklikten
+bağımsız, önceden var olan ortam sorunları (JWT/Iyzico secret eksikliği,
+`payment_idempotency_key_seq` migration, Testcontainers ağ erişimi) —
+GAP#26 değişikliğiyle ilgili hiçbir yeni hata yok (log'da `producedAt`/Avro
+ile ilişkili sıfır eşleşme, doğrulandı). **Bilinçli kapsam daraltması:**
+plan `ParkEntryEventPublisherService` + `PaymentAnomalyDetector` için de
+ayrıca küçük birer unit test öngörmüştü; bu iki sınıf ağır Spring/entity-graph
+veya Kafka Streams mock'u gerektirdiğinden ve aynı tek-satırlık mekanik
+deseni (zaten derleme + Avro codegen + converter testiyle kanıtlanmış)
+tekrar kanıtlamak orantısız bulunduğundan atlandı — kullanıcıya ayrıca
+raporlanacak. `NAMING_CONVENTIONS.md` Bölüm 4'e ve `ARCHITECTURE_GAP_ANALYSIS.md`
+madde 26'ya (durum: Açık → Çözüldü) güncelleme eklendi. **Durum: kod tarafı
+TAMAMLANDI, branch+PR aşaması devam ediyor** (selfpark-backend: kod+şema+test;
+park_slot: bu dosya + NAMING_CONVENTIONS.md + ARCHITECTURE_GAP_ANALYSIS.md),
+merge için kullanıcı onayı bekleniyor, deploy henüz yapılmadı.
