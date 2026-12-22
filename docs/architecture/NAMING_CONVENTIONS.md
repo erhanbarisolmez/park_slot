@@ -96,6 +96,22 @@ ikisi de ortak `snapshot_cache_write_failed_total`'a düşüyor.)
   bir `occurredAt`/`producedAt` ayrımı ayrı bir ADR gerektirir (C2'nin kapsamı
   dışında, sadece burada kayıt altına alındı).
 
+**Güncelleme (2026-12-22, GAP#26 çözümü) — `producedAt` alanı eklendi, bu
+bölümün yukarıdaki analizi hâlâ geçerli, sadece artık bir çözümü var:**
+`timestamp`'e DOKUNULMADI (yukarıdaki tutarsızlık hâlâ aynen duruyor, hiçbir
+tüketici kırılmadı). Bunun yerine 13 şemanın hepsine, `timestamp`'in hemen
+altına, nullable/default-null yeni bir `producedAt` alanı eklendi
+(`["null", {"type": "long", "logicalType": "timestamp-millis"}]`) ve bu alan
+**istisnasız her üretim noktasında** (~50 `.setTimestamp(...)` çağrısının
+hepsinde, `AnomalyAlertService`'teki tek yorum-satırı/ölü kod hariç)
+`Instant.now()` ile set edildi — tanım gereği tüm producer'larda TUTARLI
+anlam taşır (event'in Kafka'ya yayınlandığı an). **Gelecekteki gecikme/SLA/
+veri-tazeliği ölçümü işi `timestamp` yerine `producedAt`'a bakmalı** —
+`timestamp`'in anlamı producer'a göre hâlâ değişken, `producedAt` değil.
+Eski (bu alan eklenmeden önce üretilmiş) event'lerde `producedAt` null kalır.
+Detay: `selfpark-backend-v0-main` deposundaki ilgili PR, `Event.java`'daki
+`default Instant getProducedAt()` ve `ARCHITECTURE_GAP_ANALYSIS.md` madde 26.
+
 **Kafka header kullanımı:** `correlation-id` header'ı sadece OKUNUYOR
 (`CentralEventConsumer.consumeEvent`), hiçbir producer yazmıyor — correlationId
 bugün sadece Avro alanı üzerinden taşınıyor (`CentralEventCoordinator`'ın
