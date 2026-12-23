@@ -506,6 +506,14 @@ devamı)**:
   standart erişim yok — kullanıcı kararı: kır-kullan (`docker exec` +
   gerekirse ad-hoc `apt-get install openjdk-17-jdk-headless`) yeterli,
   standart bir erişim yatırımı yapılmayacak.
+- **A4/A5/A6 (selfpark-backend, ödeme idempotency)**: ✅ ÇÖZÜLDÜ (2026-12-23),
+  merge+deploy edildi (PR #100). `not3dSecure` akışında ağ hatası sonrası
+  Iyzico'dan `conversationId=idempotencyKey` ile reconciliation yapılıyor
+  (çift tahsilat riski kapandı); callback sayfasında Iyzico sorgusu için 3
+  denemeli backoff eklendi (A5, kısmi — tam arka plan reconciliation ayrı,
+  ertelenmiş iş kalemi); depozito iadesi artık Iyzico'nun gerçekten
+  onayladığını doğruladıktan sonra DB'ye işleniyor ve SMS gönderiyor (A6,
+  sessiz başarısızlık riski kapandı). Detay/kanıt: findings doc Bölüm B.
 - **A8/A9/A10**: henüz ele alınmadı (Kademe 2, orta vadeli). Batch Spark
   anomali analyzer'ları garanti crash (`NoClassDefFoundError`, Spark
   `provided` scope), tüm Kafka topic'leri partition=1 (canlı doğrulandı),
@@ -517,6 +525,8 @@ devamı)**:
   SPOF.
 
 Kademe 0 (A12/A13) ve Kademe 1'in tamamı (A1/A2/A3) bu oturumda çözüldü.
-Kademe 2/3 (A8/A9/A10/A15/B43 ve findings doc'taki diğer kalemler) henüz
-kullanıcı tarafından zamanlanmadı — bir sonraki oturum, kullanıcı isterse,
-bunları gündeme getirebilir.
+Kademe 2'den A4/A5/A6 (ödeme idempotency/reconciliation) de bu oturumda
+çözüldü (PR #100). Kademe 2'nin geri kalanı (A8/A9/A10) ve Kademe 3
+(A15/B43 ve findings doc'taki diğer kalemler) henüz kullanıcı tarafından
+zamanlanmadı — bir sonraki oturum, kullanıcı isterse, bunları gündeme
+getirebilir.
