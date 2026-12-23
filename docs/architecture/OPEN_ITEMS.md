@@ -514,10 +514,25 @@ devamı)**:
   ertelenmiş iş kalemi); depozito iadesi artık Iyzico'nun gerçekten
   onayladığını doğruladıktan sonra DB'ye işleniyor ve SMS gönderiyor (A6,
   sessiz başarısızlık riski kapandı). Detay/kanıt: findings doc Bölüm B.
-- **A8/A9/A10**: henüz ele alınmadı (Kademe 2, orta vadeli). Batch Spark
+- **A10**: ✅ ÇÖZÜLDÜ (2026-12-23), merge+deploy edildi (PR #101).
+  Elasticsearch sink connector'a `errors.tolerance=all` + DLQ eklendi —
+  tek bozuk kayıt artık tüm ANOMALY/ALERT ES akışını durdurmuyor.
+- **A11**: ✅ ÇÖZÜLDÜ, deploy'da doğrulandı (2026-12-23), merge+deploy
+  edildi (PR #101). `docker-compose.yaml`'daki hardcoded
+  `SPRING_JPA_HIBERNATE_DDL_AUTO=update` → `validate`. Deploy sonrası
+  Hibernate schema-validate hatası çıkmadığı canlıda doğrulandı.
+- **A9**: ✅ ÇÖZÜLDÜ (2026-12-23), merge+deploy edildi (PR #102).
+  Kullanıcı onayıyla tam kapsamlı düzeltme uygulandı: 50 app-domain+dlq
+  topic partition=1 → 4; Kafka Streams'in 16 iç topic'i (7 anomali
+  dedektörü store'u) silinip yeniden oluşturuldu — bu, 7 store'un
+  birikmiş state'ini **bilinçli olarak sıfırladı**. `KAFKA_DEFAULT_PARTITIONS=4`
+  eklendi (yeni topic'ler için). Deploy sonrası Streams'in hatasız
+  başladığı, iç topic'lerin doğru partition sayısıyla (4) yeniden
+  oluştuğu canlıda doğrulandı.
+- **A8**: henüz ele alınmadı (Kademe 2'nin son maddesi). Batch Spark
   anomali analyzer'ları garanti crash (`NoClassDefFoundError`, Spark
-  `provided` scope), tüm Kafka topic'leri partition=1 (canlı doğrulandı),
-  Elasticsearch sink connector'da `errors.tolerance` yok.
+  `provided` scope) — kullanıcı "düzelt ve çalıştır" kararı verdi
+  (kaldırma değil).
 - **A15 (park_slot)**: henüz ele alınmadı. yt-dlp timeout'ta yakalanmayan
   `PermissionError` canlıda gerçek bir pod crash'ine yol açtı (log kanıtlı).
 - **B43 (park_slot)**: henüz ele alınmadı. 3 kamera pod'u
@@ -525,8 +540,7 @@ devamı)**:
   SPOF.
 
 Kademe 0 (A12/A13) ve Kademe 1'in tamamı (A1/A2/A3) bu oturumda çözüldü.
-Kademe 2'den A4/A5/A6 (ödeme idempotency/reconciliation) de bu oturumda
-çözüldü (PR #100). Kademe 2'nin geri kalanı (A8/A9/A10) ve Kademe 3
-(A15/B43 ve findings doc'taki diğer kalemler) henüz kullanıcı tarafından
-zamanlanmadı — bir sonraki oturum, kullanıcı isterse, bunları gündeme
-getirebilir.
+Kademe 2'den A4/A5/A6/A9/A10/A11 de bu oturumda çözüldü (PR #100/#101/#102).
+Kademe 2'nin son maddesi **A8** (kullanıcı kararı: düzelt ve çalıştır) henüz
+ele alınmadı — bir sonraki adım. Kademe 3 (A15/B43 ve findings doc'taki
+diğer kalemler) henüz kullanıcı tarafından zamanlanmadı.
