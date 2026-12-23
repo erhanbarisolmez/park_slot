@@ -472,41 +472,51 @@ kod incelemesi (her iki repo, satır-satır, 16 paralel ajan)
 **Doküman denetimi:** 132 dosyalık .md güncellik denetiminin kalan M4-M9
 kısmı (Kafka cluster docs, ADR'lar, security/production, testing/
 troubleshooting/reference) tamamlandı — 4 ayrı branch+PR olarak açıldı
-(selfpark-backend PR #92 M4, #95 M5, #93 M6+M7, #94 M8), merge edilmedi,
-onay bekliyor. park_slot tarafı zaten güncel olduğu için (2026-12-17
+(selfpark-backend PR #92 M4, #95 M5, #93 M6+M7, #94 M8) — **hepsi merge
+edildi (2026-12-23)**. park_slot tarafı zaten güncel olduğu için (2026-12-17
 denetiminden) yeni bir PR gerekmedi.
 
 **Production hazırlık kod incelemesi:** Kullanıcı isteğiyle her iki repo
 satır-satır, 11 paralel salt-okunur ajanla incelendi (bu turda kod
 değişikliği YOK, sadece kayıt). Tam sonuç:
 `selfpark-backend-v0-main/docs/PRODUCTION_READINESS_FINDINGS_2026-12-23.md`
-(selfpark-backend PR #96, merge edilmedi, onay bekliyor).
+(selfpark-backend PR #96 — bulgular + öncelik sıralaması eklendi,
+**merge edildi**). park_slot PR #54 (bu OPEN_ITEMS.md güncellemesi) de
+**merge edildi**.
 
-En kritik, **henüz karar verilmemiş** bulgular (detay/kanıt o dosyada):
-- **A1**: `/sms/webhook` (permitAll, imza doğrulaması yok) +
-  `processPayment()` stub'ı (her zaman `true`) ile ödeme yapılmadan gerçek
-  kilit açma SMS'i tetiklenebiliyor. **OI-B'nin "7 permitAll endpoint
-  kalsın" kararının bunu kapsayıp kapsamadığı belirsiz — ayrıca teyit
-  gerekiyor, OI-B'ye otomatik dahil SAYILMASIN.**
-- **A2**: SmartLock'ta fiziksel açma komutu (`Esp32CommunicationManager.
-  sendUnlockSignal`) kod tabanındaki tek çağrı noktasında yorum satırı
-  yapılmış — hiçbir akışta cihaza gerçekten gönderilmiyor.
-- **A3**: `passwordUpdate` (UserController/UserManager) tam hesap ele
-  geçirmeye izin veriyor — OI-B'nin IDOR kapsamına giriyor ama somut
-  exploit zinciri ilk kez burada detaylandırıldı.
-- **A12 (KVKK)**: `jwt_security_backup.sql` (176KB, gerçek görünümlü
-  kullanıcı/plaka verisi) repo kökünde git'e tracked commit edilmiş.
-- **A13**: `/actuator/**` permitAll + prod config'inde `heapdump`/
-  `threaddump` expose.
-- **A8/A9/A10**: Batch Spark anomali analyzer'ları garanti crash
-  (`NoClassDefFoundError`, Spark `provided` scope), tüm Kafka topic'leri
-  partition=1 (canlı doğrulandı), Elasticsearch sink connector'da
-  `errors.tolerance` yok.
-- **A15 (park_slot)**: yt-dlp timeout'ta yakalanmayan `PermissionError`
-  canlıda gerçek bir pod crash'ine yol açtı (log kanıtlı).
-- **B43 (park_slot)**: 3 kamera pod'u `nodeSelector: hardware=highmem`
-  ile tek node'a sabit — canlı doğrulanmış SPOF.
+En kritik bulgular (detay/kanıt o dosyada) ve **durumları (güncelleme 2026-12-23
+devamı)**:
+- **A1**: ✅ ÇÖZÜLDÜ. Kullanıcı teyit etti: SMS ödeme özelliği gerçek, OI-B bu
+  zinciri kapsamıyor. `/sms/webhook`'a Twilio imza doğrulaması eklendi
+  (`X-Twilio-Signature` + `RequestValidator`), özellik korundu, kaldırılmadı.
+  PR #99 (selfpark-backend), merge+deploy onayı bekliyor.
+- **A2**: ✅ ÇÖZÜLDÜ/BUG DEĞİL. Kullanıcı teyit etti: fiziksel kilit açma
+  kodun bilmediği başka bir mekanizmayla (kullanıcı kodu fiziksel tuş
+  takımına kendi giriyor) yapılıyor — kod eksik değil, sadece doküman netliği
+  eksikmiş. Findings doc'u düzeltildi (aynı PR #99).
+- **A3**: ✅ ÇÖZÜLDÜ, merge+deploy edildi (PR #98). `passwordUpdate` artık
+  hedef kullanıcıyı body'den değil `@AuthenticationPrincipal`'dan alıyor.
+- **A12 (KVKK)**: ✅ ÇÖZÜLDÜ, merge+deploy edildi (PR #97, Kademe 0).
+  `jwt_security_backup.sql` git tracking'den çıkarıldı (`.local-only` olarak
+  yerel saklanıyor). Git **history** temizliği (BFG) ayrı, kullanıcı henüz
+  istemedi.
+- **A13**: ✅ ÇÖZÜLDÜ, merge+deploy edildi (PR #97, Kademe 0). `/actuator/**`
+  wildcard permitAll kaldırıldı, sadece health/metrics/prometheus/info
+  permitAll kaldı; heapdump/threaddump artık expose edilmiyor. Actuator'a
+  standart erişim yok — kullanıcı kararı: kır-kullan (`docker exec` +
+  gerekirse ad-hoc `apt-get install openjdk-17-jdk-headless`) yeterli,
+  standart bir erişim yatırımı yapılmayacak.
+- **A8/A9/A10**: henüz ele alınmadı (Kademe 2, orta vadeli). Batch Spark
+  anomali analyzer'ları garanti crash (`NoClassDefFoundError`, Spark
+  `provided` scope), tüm Kafka topic'leri partition=1 (canlı doğrulandı),
+  Elasticsearch sink connector'da `errors.tolerance` yok.
+- **A15 (park_slot)**: henüz ele alınmadı. yt-dlp timeout'ta yakalanmayan
+  `PermissionError` canlıda gerçek bir pod crash'ine yol açtı (log kanıtlı).
+- **B43 (park_slot)**: henüz ele alınmadı. 3 kamera pod'u
+  `nodeSelector: hardware=highmem` ile tek node'a sabit — canlı doğrulanmış
+  SPOF.
 
-Bu maddelerin hiçbiri henüz kullanıcı tarafından değerlendirilmedi —
-hangisinin ne zaman/nasıl düzeltileceği ayrı bir karar turu gerektiriyor.
-Bir sonraki oturum bu listeyi ve PR #96'yı ilk iş olarak gündeme getirsin.
+Kademe 0 (A12/A13) ve Kademe 1'in tamamı (A1/A2/A3) bu oturumda çözüldü.
+Kademe 2/3 (A8/A9/A10/A15/B43 ve findings doc'taki diğer kalemler) henüz
+kullanıcı tarafından zamanlanmadı — bir sonraki oturum, kullanıcı isterse,
+bunları gündeme getirebilir.
