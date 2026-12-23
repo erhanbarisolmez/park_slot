@@ -434,7 +434,27 @@ veya Kafka Streams mock'u gerektirdiğinden ve aynı tek-satırlık mekanik
 deseni (zaten derleme + Avro codegen + converter testiyle kanıtlanmış)
 tekrar kanıtlamak orantısız bulunduğundan atlandı — kullanıcıya ayrıca
 raporlanacak. `NAMING_CONVENTIONS.md` Bölüm 4'e ve `ARCHITECTURE_GAP_ANALYSIS.md`
-madde 26'ya (durum: Açık → Çözüldü) güncelleme eklendi. **Durum: kod tarafı
-TAMAMLANDI, branch+PR aşaması devam ediyor** (selfpark-backend: kod+şema+test;
-park_slot: bu dosya + NAMING_CONVENTIONS.md + ARCHITECTURE_GAP_ANALYSIS.md),
-merge için kullanıcı onayı bekleniyor, deploy henüz yapılmadı.
+madde 26'ya (durum: Açık → Çözüldü) güncelleme eklendi. **Güncelleme: her
+iki repoda da merge + deploy edildi** — selfpark-backend PR #90 (merge
+edildi), park_slot PR #52 (merge edildi); backend `docker compose up -d
+--build` ile deploy edildi (container oluşturma zamanı merge commit'ten
+sonra), `/actuator/health` → `UP` doğrulandı. **GAP#26 TAMAMEN KAPANDI.**
+
+**2026-12-23 (on üçüncü tur) — PaymentIdempotencyKey id üretimi + 3 kırık
+PaymentManagerTest düzeltildi (selfpark-backend PR #91, henüz merge
+onayı bekliyor):** Önceki oturumlardan (PR #66, GAP#26) kalan "ortam
+sorunu" olarak kapsam dışı bırakılan iki bulgu gerçek kod hatası çıktı:
+(1) `PaymentIdempotencyKey.id`'nin `GenerationType.AUTO`'su Hibernate'i
+Postgres'te var olmayan `payment_idempotency_key_seq`'i aramaya itiyordu
+(V028 migration'daki `BIGSERIAL` gerçekte `payment_idempotency_key_id_seq`
+üretiyor) — `IDENTITY`'ye düzeltildi. (2) `PaymentManagerTest`'in 3
+initialization testi `new PaymentManager()`'ın `@Value`/`@PostConstruct`'ı
+hiç tetiklememesi yüzünden hep kırıktı — `ReflectionTestUtils` ile
+Spring'in yaptığı simüle edilerek düzeltildi, 9/9 geçiyor. `.env.example`'a
+host'ta (container dışında) `mvn test` için `KAFKA_CONNECT_URL`/
+`KAFKA_SSL_TRUSTSTORE_LOCATION` notu eklendi. Doğrulama: tam `mvn test` —
+297 test, 0 failure, 15 error (kalanlar bu PR'dan bağımsız, host shell'de
+`JWT_SECRET_KEY` export edilmemiş olması + bilinen Testcontainers ağ
+flakiness'i — ikisi de zaten dokümante edilmiş kapsam dışı ortam
+sorunları, aynı sınıf). **Durum: kod TAMAMLANDI, PR açık, merge için
+kullanıcı onayı bekleniyor, deploy henüz yapılmadı.**
