@@ -529,10 +529,15 @@ devamı)**:
   eklendi (yeni topic'ler için). Deploy sonrası Streams'in hatasız
   başladığı, iç topic'lerin doğru partition sayısıyla (4) yeniden
   oluştuğu canlıda doğrulandı.
-- **A8**: henüz ele alınmadı (Kademe 2'nin son maddesi). Batch Spark
-  anomali analyzer'ları garanti crash (`NoClassDefFoundError`, Spark
-  `provided` scope) — kullanıcı "düzelt ve çalıştır" kararı verdi
-  (kaldırma değil).
+- **A8**: ✅ ÇÖZÜLDÜ (2026-12-24, kaldırılarak). "Düzelt ve çalıştır"
+  denemesinde (`wip/a8-embedded-spark-archive-2026-12-23`) config/topic
+  hataları gerçekten düzeltildi, ama Spark 3.5.0'ın `antlr4-runtime:4.9.3`'ü
+  ile Hibernate'in `4.13.0`'ı aynı JVM'de birlikte çalışmadığı (ATN
+  deserialize hatası) ortaya çıktı — ikisinden biri hep kırılıyor. SelfPark
+  anomali talimatının B4 planı öne alınarak Spark backend'den tamamen
+  çıkarıldı (selfpark-backend PR #107, merge+deploy edildi); kod
+  kaybolmadı, arşiv branch'inde duruyor. Ayrı modül/process olarak
+  yeniden kurulması B4 planının konusu, henüz yapılmadı.
 - **A15 (park_slot)**: henüz ele alınmadı. yt-dlp timeout'ta yakalanmayan
   `PermissionError` canlıda gerçek bir pod crash'ine yol açtı (log kanıtlı).
 - **B43 (park_slot)**: henüz ele alınmadı. 3 kamera pod'u
@@ -541,6 +546,6 @@ devamı)**:
 
 Kademe 0 (A12/A13) ve Kademe 1'in tamamı (A1/A2/A3) bu oturumda çözüldü.
 Kademe 2'den A4/A5/A6/A9/A10/A11 de bu oturumda çözüldü (PR #100/#101/#102).
-Kademe 2'nin son maddesi **A8** (kullanıcı kararı: düzelt ve çalıştır) henüz
-ele alınmadı — bir sonraki adım. Kademe 3 (A15/B43 ve findings doc'taki
-diğer kalemler) henüz kullanıcı tarafından zamanlanmadı.
+Kademe 2'nin son maddesi **A8** de çözüldü (2026-12-24, kaldırılarak —
+selfpark-backend PR #107) — **Kademe 2 tamamen bitti.** Kademe 3 (A15/B43 ve
+findings doc'taki diğer kalemler) henüz kullanıcı tarafından zamanlanmadı.
