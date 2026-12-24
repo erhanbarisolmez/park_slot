@@ -529,10 +529,30 @@ devamı)**:
   eklendi (yeni topic'ler için). Deploy sonrası Streams'in hatasız
   başladığı, iç topic'lerin doğru partition sayısıyla (4) yeniden
   oluştuğu canlıda doğrulandı.
-- **A8**: henüz ele alınmadı (Kademe 2'nin son maddesi). Batch Spark
-  anomali analyzer'ları garanti crash (`NoClassDefFoundError`, Spark
-  `provided` scope) — kullanıcı "düzelt ve çalıştır" kararı verdi
-  (kaldırma değil).
+- **A8**: devam ediyor (Kademe 2'nin son maddesi). "SelfPark anomali
+  araştırması" talimatıyla (kullanıcının kendi artifact'i) Faz A
+  (evidence-gathering) başladı — A1 (geçmiş doğrulaması): Spark batch
+  analyzer'larının 4'ü de (`ParkingBatchAnalyzer`, `LockBoxBatchAnalyzer`,
+  `LockDeviceBatchAnalyzer`, `PaymentBatchAnalyzer`) ilk commit'ten (`c4ad037`)
+  beri kırık, aynı hata deseni (yanlış `@Value` topic path'i + hardcoded
+  `localhost:9092`); JSON→Avro migrasyonu hiç yaşanmamış (Avro hep vardı,
+  Spark kodu hiç uymadı). ANTLR/Hibernate çakışması nedeniyle Spark'ın bu
+  JVM'de embedded çalışamayacağı test edilerek doğrulandı (selfpark-backend
+  `wip/a8-embedded-spark-archive-2026-12-23` branch'inde arşivlendi, main'e
+  alınmadı) — karar: uygun analyzer'lar Kafka Streams'e taşınacak, Spark
+  ayrı process'te Parquet arşivinden okuyacak (Faz B). A2/A4 (domain
+  envanteri, 5 paralel subagent): **kritik yeni bulgu** —
+  `LockBoxAnomalyDetector`'ın `UNEXPECTED_WEIGHT_LOSS`/`TEMPERATURE_EXTREME`
+  kuralları her box event'inde garantili `NullPointerException` fırlatıyordu
+  (previousWeight/temperature hiç doldurulmuyor) — paylaşılan Kafka Streams
+  client'ını (Parking/Camera dahil) çökertme riski taşıyordu; P0 olarak ayrı
+  düzeltildi, selfpark-backend PR #106 (henüz merge onayı bekliyor). Faz A
+  dokümanları selfpark-backend'de `docs/anomaly/` altında, PR #103/#104/#105
+  (hepsi açık, merge onayı bekliyor). Ayrıca (bu PR'ların dışında, ayrı
+  bulgu): main'de `spark-sql-kafka-0-10_2.13` bağımlılığı `provided`
+  scope'suz kalmış (sibling'leri `spark-core`/`spark-sql` `provided`) —
+  Hibernate'in HQL parser'ını bozup Spring context gerektiren birçok testi
+  etkiliyor; henüz düzeltilmedi, ayrıca ele alınacak.
 - **A15 (park_slot)**: henüz ele alınmadı. yt-dlp timeout'ta yakalanmayan
   `PermissionError` canlıda gerçek bir pod crash'ine yol açtı (log kanıtlı).
 - **B43 (park_slot)**: henüz ele alınmadı. 3 kamera pod'u
