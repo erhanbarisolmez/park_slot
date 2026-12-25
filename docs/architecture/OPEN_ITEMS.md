@@ -549,3 +549,27 @@ Kademe 2'den A4/A5/A6/A9/A10/A11 de bu oturumda çözüldü (PR #100/#101/#102).
 Kademe 2'nin son maddesi **A8** de çözüldü (2026-12-24, kaldırılarak —
 selfpark-backend PR #107) — **Kademe 2 tamamen bitti.** Kademe 3 (A15/B43 ve
 findings doc'taki diğer kalemler) henüz kullanıcı tarafından zamanlanmadı.
+
+## 7. (YENİ, 2026-12-25) SelfPark anomali talimatı — A6-A9 merge, B1-B5 planı
+
+Ayrı bir iş akışı: "SelfPark anomali talimatı" (claude.ai artifact
+`BiyqcX1GH4THDkgDdBBuj2`, kullanıcı sahipliğinde) — anomali tespitinde
+Kafka Streams/Spark mimari kararları ve 49 senaryo (29 referans + 20 yeni
+aday) envanteri. Bu bölüm 6'daki A1-A13 (üstteki) ile **aynı A/B harf
+numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
+"Dokümanlar arası çelişkiler"nde zaten not edildiği gibi karıştırılmamalı.
+
+- **A0-A5 + Kontrol Noktası 1:** Daha önce tamamlanmıştı (selfpark-backend
+  PR #103-105, #110).
+- **A6-A9 (senaryolar, P0 durumu, öncelikler, özet):** selfpark-backend
+  `docs/anomaly/senaryolar.md` — **merge edildi (PR #111, 2026-12-25)**.
+  Öz denetimde 3 K-seviye hatası düzeltildi (Grup3 #5/#7/#10: VAR→KISMİ,
+  kullanıcı kararıyla). Kontrol Noktası 2 **onaylandı**.
+- **B1-B5 (uygulama planı):** selfpark-backend `docs/anomaly/asama-b-plan.md`
+  — **PR #112 açıldı, henüz merge edilmedi.** Özet: B1 (4 eski Spark batch
+  analyzer taşınmıyor, pilot: yeni Streams kuralları), B2 (CROSS pilotu:
+  giriş/çıkış vs kamera farkı), B3 (Parquet arşivi, düşük öncelik), B4
+  (zaten yapıldı — yukarıdaki A8 ile aynı karar, PR #107), B5 (ADR taslağı).
+  Kontrol Noktası 3 (uygulama onayı) **bekliyor** — PR #112'de kullanıcıya
+  sorulan açık sorular var (pilot seçimleri, B3 zamanlaması, PR-3/PR-12'nin
+  ayrı tasarım turları).
