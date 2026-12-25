@@ -576,3 +576,22 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   ve PR-12 (paymentStatus ürün kararı) B1 pilotlarıyla paralel ayrı
   tasarım turlarında ele alınacak. Kayıt: selfpark-backend PR #113. Uygulama
   **PR-2 (Kafka Streams dayanıklılığı) ile başlıyor.**
+- **PR-2 tamamlandı** (selfpark-backend PR #114, henüz merge edilmedi):
+  `KafkaStreamsResilienceConfig` (uncaught exception handler → `REPLACE_THREAD`
+  + sayaç, state listener, Micrometer dahili metrik binding) ve
+  `KafkaStreamsHealthIndicator` (`/actuator/health/kafkaStreams`). 10 yeni
+  birim test, hepsi geçti.
+- **YENİ BULGU (A16, 2026-12-25): 5 entegrasyon testinde Kafka Testcontainer
+  eksik.** `SelfparkBackendV001ApplicationTests`, `UserControllerSecurityTest`,
+  `ParkInfoControllerSecurityTest`, `ParkInfoChangedEventIntegrationTest`,
+  `WsFanoutRedisOutageIntegrationTest` — Postgres ve Redis için kendi
+  Testcontainers'ları var ama Kafka için yok; gerçek (SASL_SSL-only) prod
+  cluster'a PLAINTEXT ile bağlanmaya çalışıp `KafkaTopicVerifier`'da 30
+  denemede "Failed to verify/create topics" ile başarısız oluyorlar. PR-2'den
+  (ve her türlü kod değişikliğinden) **tamamen bağımsız** — `main`'de de
+  aynı 15 hata var, root cause doğrulandı (`KAFKA_SECURITY_PROTOCOL` env
+  değişkeni test ortamında tanımsız → varsayılan PLAINTEXT → SASL_SSL broker
+  ile handshake hiç kurulamıyor). Henüz kullanıcı tarafından zamanlanmadı;
+  gerçek düzeltme Postgres/Redis'teki gibi bu testlere bir Kafka
+  Testcontainer (ör. `confluentinc/cp-kafka` veya `apache/kafka-native`)
+  eklemek — ayrı, bağımsız bir iş kalemi.
