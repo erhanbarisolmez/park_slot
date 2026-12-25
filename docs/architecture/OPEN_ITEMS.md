@@ -595,8 +595,8 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   NEGATIVE_AMOUNT) çökertirdi; diğer detector'larla aynı `deviceCode`
   fallback'i uygulandı. Canlıda doğrulandı: yeni repartition topic'i
   otomatik oluşturuldu, `/actuator/health` → `UP`.
-- **B1 Pilot 2 (Grup3 #1, REPEATED_UNLOCK_FAILURE) açıldı** (selfpark-backend
-  PR #116, henüz merge edilmedi): aynı cihazda 5 dakikada 3+ başarısız kilit
+- **B1 Pilot 2 (Grup3 #1, REPEATED_UNLOCK_FAILURE) — merge ve deploy edildi**
+  (selfpark-backend PR #116): aynı cihazda 5 dakikada 3+ başarısız kilit
   açma denemesini (kullanılmış kod) tespit eden yeni güvenlik kuralı,
   `LockDeviceAnomalyDetector`'a eklendi. İki ayrı commit (plan'daki "Geri
   alma" notu gereği): (1) `LockBoxOperationManager.unlock()`'ta kullanılmış
@@ -605,7 +605,15 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   geçersiz kod yolu cihaz bilgisine sahip olmadığı için kapsam dışı; (2)
   windowed sayım kuralı, eşik kontrolü `evaluateUnlockFailureWindow` adında
   izole test edilebilir bir saf fonksiyona çıkarıldı. Eşik placeholder
-  (pencere başına 3). 3+4 yeni birim test, hepsi geçti.
+  (pencere başına 3). 3+4 yeni birim test, hepsi geçti. Canlıda doğrulandı:
+  yeni repartition topic'i otomatik oluşturuldu, `/actuator/health` → `UP`.
+- **B1 tamamlandı (her iki pilot da canlıda).** Kontrol Noktası 3 kararı
+  #4'e göre PR-3 (payment state machine) ve PR-12 (paymentStatus ürün
+  kararı) tasarım turlarının B1 pilotlarıyla **paralel** başlaması
+  gerekiyordu ("zaman kaybı olmasın diye bekletilmiyor") — ancak henüz
+  hiçbiri başlatılmadı. Sıradaki iş için kullanıcıya seçenek sunuldu: PR-4
+  (bağımsız, kod), PR-13/B2 pilotu (bağımsız, kod, orta-yüksek risk) veya
+  PR-3/PR-12 tasarım turlarından biri.
 - **YENİ BULGU (A16, 2026-12-25): 5 entegrasyon testinde Kafka Testcontainer
   eksik.** `SelfparkBackendV001ApplicationTests`, `UserControllerSecurityTest`,
   `ParkInfoControllerSecurityTest`, `ParkInfoChangedEventIntegrationTest`,
