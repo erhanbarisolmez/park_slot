@@ -566,10 +566,13 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   Öz denetimde 3 K-seviye hatası düzeltildi (Grup3 #5/#7/#10: VAR→KISMİ,
   kullanıcı kararıyla). Kontrol Noktası 2 **onaylandı**.
 - **B1-B5 (uygulama planı):** selfpark-backend `docs/anomaly/asama-b-plan.md`
-  — **PR #112 açıldı, henüz merge edilmedi.** Özet: B1 (4 eski Spark batch
+  — **merge edildi (PR #112, 2026-12-25)**. Özet: B1 (4 eski Spark batch
   analyzer taşınmıyor, pilot: yeni Streams kuralları), B2 (CROSS pilotu:
   giriş/çıkış vs kamera farkı), B3 (Parquet arşivi, düşük öncelik), B4
   (zaten yapıldı — yukarıdaki A8 ile aynı karar, PR #107), B5 (ADR taslağı).
-  Kontrol Noktası 3 (uygulama onayı) **bekliyor** — PR #112'de kullanıcıya
-  sorulan açık sorular var (pilot seçimleri, B3 zamanlaması, PR-3/PR-12'nin
-  ayrı tasarım turları).
+- **Kontrol Noktası 3: ✅ ONAYLANDI (2026-12-25).** Kullanıcı kararları:
+  plan (PR sırası + B1 pilot Grup3 #14/#1 + B2 pilot Grup3 #19) aynen
+  onaylandı; B3 ertelendi; B4 kapalı sayıldı; PR-3 (payment state machine)
+  ve PR-12 (paymentStatus ürün kararı) B1 pilotlarıyla paralel ayrı
+  tasarım turlarında ele alınacak. Kayıt: selfpark-backend PR #113. Uygulama
+  **PR-2 (Kafka Streams dayanıklılığı) ile başlıyor.**
