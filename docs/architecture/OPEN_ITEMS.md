@@ -583,8 +583,8 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   birim test, hepsi geçti. Canlıda doğrulandı: `docker compose up -d --build`
   sonrası `/actuator/health` → `UP`, log'da `CREATED -> REBALANCING -> RUNNING`
   state geçişi (yeni state listener çalışıyor).
-- **B1 Pilot 1 (Grup3 #14, REFUND_RATE_ANOMALY) açıldı** (selfpark-backend
-  PR #115, henüz merge edilmedi): `PaymentAnomalyDetector`'a 15 dk pencereli,
+- **B1 Pilot 1 (Grup3 #14, REFUND_RATE_ANOMALY) — merge ve deploy edildi**
+  (selfpark-backend PR #115): `PaymentAnomalyDetector`'a 15 dk pencereli,
   cihaz başına iade sayısını izleyen yeni windowed kural -
   `CameraSlotHealthAnomalyDetector`'daki groupBy/windowedBy/aggregate/suppress
   paterniyle. Eşik placeholder (pencere başına 3). 4 yeni birim test, hepsi
@@ -593,7 +593,19 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   zorunlu olduğu için bu, tetiklenen **her** payment anomali kuralını
   (PAYMENT_FAILED, UNUSUAL_AMOUNT, PENALTY_CHARGE, CURRENCY_MISMATCH,
   NEGATIVE_AMOUNT) çökertirdi; diğer detector'larla aynı `deviceCode`
-  fallback'i uygulandı.
+  fallback'i uygulandı. Canlıda doğrulandı: yeni repartition topic'i
+  otomatik oluşturuldu, `/actuator/health` → `UP`.
+- **B1 Pilot 2 (Grup3 #1, REPEATED_UNLOCK_FAILURE) açıldı** (selfpark-backend
+  PR #116, henüz merge edilmedi): aynı cihazda 5 dakikada 3+ başarısız kilit
+  açma denemesini (kullanılmış kod) tespit eden yeni güvenlik kuralı,
+  `LockDeviceAnomalyDetector`'a eklendi. İki ayrı commit (plan'daki "Geri
+  alma" notu gereği): (1) `LockBoxOperationManager.unlock()`'ta kullanılmış
+  kod tekrar denendiğinde artık bir `UnlockFailed` event'i publish ediliyor
+  (`eventType` serbest metin alanı, şema değişikliği yok) - bilinmeyen/
+  geçersiz kod yolu cihaz bilgisine sahip olmadığı için kapsam dışı; (2)
+  windowed sayım kuralı, eşik kontrolü `evaluateUnlockFailureWindow` adında
+  izole test edilebilir bir saf fonksiyona çıkarıldı. Eşik placeholder
+  (pencere başına 3). 3+4 yeni birim test, hepsi geçti.
 - **YENİ BULGU (A16, 2026-12-25): 5 entegrasyon testinde Kafka Testcontainer
   eksik.** `SelfparkBackendV001ApplicationTests`, `UserControllerSecurityTest`,
   `ParkInfoControllerSecurityTest`, `ParkInfoChangedEventIntegrationTest`,
