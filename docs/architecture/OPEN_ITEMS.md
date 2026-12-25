@@ -576,11 +576,24 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   ve PR-12 (paymentStatus ürün kararı) B1 pilotlarıyla paralel ayrı
   tasarım turlarında ele alınacak. Kayıt: selfpark-backend PR #113. Uygulama
   **PR-2 (Kafka Streams dayanıklılığı) ile başlıyor.**
-- **PR-2 tamamlandı** (selfpark-backend PR #114, henüz merge edilmedi):
+- **PR-2 tamamlandı — merge ve deploy edildi** (selfpark-backend PR #114):
   `KafkaStreamsResilienceConfig` (uncaught exception handler → `REPLACE_THREAD`
   + sayaç, state listener, Micrometer dahili metrik binding) ve
   `KafkaStreamsHealthIndicator` (`/actuator/health/kafkaStreams`). 10 yeni
-  birim test, hepsi geçti.
+  birim test, hepsi geçti. Canlıda doğrulandı: `docker compose up -d --build`
+  sonrası `/actuator/health` → `UP`, log'da `CREATED -> REBALANCING -> RUNNING`
+  state geçişi (yeni state listener çalışıyor).
+- **B1 Pilot 1 (Grup3 #14, REFUND_RATE_ANOMALY) açıldı** (selfpark-backend
+  PR #115, henüz merge edilmedi): `PaymentAnomalyDetector`'a 15 dk pencereli,
+  cihaz başına iade sayısını izleyen yeni windowed kural -
+  `CameraSlotHealthAnomalyDetector`'daki groupBy/windowedBy/aggregate/suppress
+  paterniyle. Eşik placeholder (pencere başına 3). 4 yeni birim test, hepsi
+  geçti. **Yan bulgu:** `buildAnomalyEvent`'in `.setBoxCode(null)` çağırdığı
+  önceden var olan bir hata bulundu ve düzeltildi - Avro şemasında `boxCode`
+  zorunlu olduğu için bu, tetiklenen **her** payment anomali kuralını
+  (PAYMENT_FAILED, UNUSUAL_AMOUNT, PENALTY_CHARGE, CURRENCY_MISMATCH,
+  NEGATIVE_AMOUNT) çökertirdi; diğer detector'larla aynı `deviceCode`
+  fallback'i uygulandı.
 - **YENİ BULGU (A16, 2026-12-25): 5 entegrasyon testinde Kafka Testcontainer
   eksik.** `SelfparkBackendV001ApplicationTests`, `UserControllerSecurityTest`,
   `ParkInfoControllerSecurityTest`, `ParkInfoChangedEventIntegrationTest`,
