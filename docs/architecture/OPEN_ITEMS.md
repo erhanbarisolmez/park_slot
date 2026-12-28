@@ -620,3 +620,42 @@ numaralandırmasını paylaşıyor ama farklı bir kapsam** — madde 4'teki
   gerçek düzeltme Postgres/Redis'teki gibi bu testlere bir Kafka
   Testcontainer (ör. `confluentinc/cp-kafka` veya `apache/kafka-native`)
   eklemek — ayrı, bağımsız bir iş kalemi.
+
+## 8. (YENİ, 2026-12-28) Payment Domain migrasyonu — Kontrol Noktası 3'teki PR-3'ün devamı
+
+Kontrol Noktası 3'te (madde 7, yukarıda) "PR-3 (payment state machine)"
+olarak ayrılan tasarım turu, `selfpark-backend`de ayrı bir doküman +
+PR zincirine dönüştü: `docs/architecture/payment-domain-tasarimi.md`
+(madde 0-13, durum makinesi/sınırlar/PR sırası dahil tam tasarım) — bu
+dosya artık o çalışmanın tek kaynağı, burada tekrarlanmıyor.
+
+- **Tasarım dokümanı — merge edildi** (selfpark-backend PR #118).
+- **PR-P0 (core tablolar + iskelet) — merge edildi** (selfpark-backend
+  PR #120): `payment`/`payment_attempt`/`payment_reconciliation` tabloları
+  (V030), `payment.api`/`payment.internal` paket ayrımı, ArchUnit sınır
+  testleri (`PaymentDomainArchitectureTest`, 4 kural, sıfır ihlal). Mevcut
+  Iyzico/WALLET akışlarına hiç dokunmadı (30 mevcut test yeşil kaldı).
+- **PR-B1a Milestone 1 (IYZICO adapter + orkestrasyon) — merge ve deploy
+  edildi** (selfpark-backend PR #121): `IyzicoCheckoutFormAdapter`
+  (`LockPaymentManager.prepareCheckoutForm` + `PaymentCallbackController`'ın
+  retry/confirm mantığı buraya **birebir aynı davranışla** taşındı — ayrı
+  bir testle 3 denemeli retry backoff'unun (1s/2s) eskisiyle aynı
+  zamanlamada kaldığı doğrulandı), `PaymentDao`/`PaymentAttemptDao`'nun
+  native koşullu UPDATE'leri (madde 6.1'in durum makinesi), `PaymentApiImpl`
+  orkestrasyonu (A1 timeout→PENDING, A3 tutar uyuşmazlığı→REVIEW_REQUIRED,
+  A4 geç SUCCESS koşulsuz kabul, A2 çift kazanan attempt→mutabakat kaydı).
+  **Kritik bulgu + düzeltme:** `com.selftech.payment` paketi PR-P0'dan beri
+  `SelfparkBackendV001Application`'ın scan/entity/repository
+  konfigürasyonuna hiç eklenmemişti — yani domain kodu derleniyordu ama
+  runtime'da hiçbir zaman bean/repository/entity olarak oluşmuyordu; bu PR
+  bunu da düzeltti. 27 yeni test + mevcut 30 Iyzico testi + ArchUnit, hepsi
+  yeşil. Canlıda doğrulandı: `docker compose up -d --build` sonrası
+  `/actuator/health` → `UP`, başlangıç loglarında hata yok.
+  Smartlock controller'ları henüz yeni `PaymentApi`'yi çağırmıyor —
+  **M2 (sıradaki iş): `PaymentPageController`/`LockPaymentManager` ve
+  `PaymentCallbackController`'ı `PaymentApi.initiate()`/`confirm()`'e
+  bağlamak**, ayrı commit/PR olarak.
+- **Go-live kısıtı (tasarım dokümanı madde 10'dan):** PR-R (mutabakat job'ı)
+  ve PR-R2 (AlertNotificationService bağlama) merge edilmeden B1a/B1b/B3'ün
+  HİÇBİRİ production'da aktif edilemez — M2 tamamlanıp controller'lar
+  bağlansa bile bu kısıt geçerli.
