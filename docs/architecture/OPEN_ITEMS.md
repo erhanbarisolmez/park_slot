@@ -670,7 +670,27 @@ dosya artık o çalışmanın tek kaynağı, burada tekrarlanmıyor.
   doğrulandı: `/actuator/health` → `UP`, başlangıç loglarında hata yok.
   B1a'nın IYZICO tarafı artık uçtan uca bağlı (B1b/B2/B3 ve PR-R/PR-R2 hâlâ
   ayrı, aşağıdaki go-live kısıtı geçerli).
-- **Go-live kısıtı (tasarım dokümanı madde 10'dan):** PR-R (mutabakat job'ı)
-  ve PR-R2 (AlertNotificationService bağlama) merge edilmeden B1a/B1b/B3'ün
-  HİÇBİRİ production'da aktif edilemez — M2 tamamlanıp controller'lar
-  bağlansa bile bu kısıt geçerli.
+- **Go-live kısıtı — KARŞILANDI** (selfpark-backend PR #123 + PR #124, ikisi
+  de merge ve deploy edildi; tasarım dokümanı madde 10): PR-R (mutabakat
+  job'ı) ve PR-R2 (AlertNotificationService bağlama) merge edilmeden
+  B1a/B1b/B3'ün HİÇBİRİ production'da aktif edilemiyordu — bu kısıt artık
+  kalktı.
+  - **PR-R** (`PaymentReconciliationJob`, `payment.internal.job`): iki
+    aşamalı `@Scheduled` job (varsayılan 15dk'da bir) - (1) grace period'dan
+    eski PENDING attempt'ler için `PaymentApi.confirm()` ile sağlayıcıya
+    tekrar sorar (callback'in A1-A4 orkestrasyonu AYNEN tekrar kullanılıyor),
+    (2) hâlâ PENDING kalan ve expiry window'dan (varsayılan 24s) eski
+    attempt+payment çiftlerini `EXPIRED` yapar. **Kapsam notu:** doküman
+    REFUND_PENDING'i de kapsama koyuyor ama PR-B1b (iade) henüz yazılmadı -
+    bugün yalnızca PENDING işleniyor, REFUND_PENDING PR-B1b'de aynı desenle
+    eklenecek.
+  - **PR-R2**: `AlertNotificationService` GERÇEKTEN VARDI (221 satır, tam
+    severity-yönlendirme mantığı) ama hiçbir çağıranı yoktu.
+    `AnomalyAlertEventHandler` artık persist sonrası
+    `processAnomalyAlert`'i gerçekten çağırıyor; CRITICAL alarmlar için "en
+    az bir çalışan kanal" şartı gerçek Twilio SMS'iyle (sabit ops numarası,
+    `alerting.ops-phone-number`) karşılandı. Admin email/push/dashboard log
+    TODO'ları bilerek dokunulmadı (doküman bunları zorunlu kılmıyor).
+  - İkisi de canlıda doğrulandı: `/actuator/health` → `UP`, başlangıç
+    loglarında hata yok, `AnomalyAlertEventHandler` yeni bağımlılıklarıyla
+    sorunsuz kaydoldu.
