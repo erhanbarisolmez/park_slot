@@ -694,3 +694,36 @@ dosya artık o çalışmanın tek kaynağı, burada tekrarlanmıyor.
   - İkisi de canlıda doğrulandı: `/actuator/health` → `UP`, başlangıç
     loglarında hata yok, `AnomalyAlertEventHandler` yeni bağımlılıklarıyla
     sorunsuz kaydoldu.
+- **PR-B1b (IYZICO iade) — merge ve deploy edildi** (selfpark-backend PR
+  #125): madde 6.1.c'nin iade alt-durum makinesi uygulandı -
+  `payment_refund` tablosu (V031), `PaymentRefund`/`PaymentRefundStatus`/
+  `PaymentRefundDao`, `PaymentMethodAdapter.refund()`/
+  `IyzicoCheckoutFormAdapter.refund()` (eski `LockPaymentManager.
+  refundDeposit`'teki doğrudan `Refund.create()` çağrısının yerini aldı,
+  `confirm()`'ün 3 denemelik retry/backoff deseniyle), `PaymentApiImpl.
+  refund()` tam orkestrasyonu (toplam iade sınırı kontrolü, REFUND_PENDING/
+  REFUNDED/PARTIALLY_REFUNDED geçişleri). **Bilerek düzeltilen davranış:**
+  eski kod ağ hatası/timeout'u da "iade başarısız" sayıyordu - madde A1 ile
+  tutarlı hale getirildi (artık REFUND_PENDING kalır). `LockPaymentManager.
+  refundDeposit` artık `PaymentApi.refund()` üzerinden gidiyor, boolean
+  kontrat (true=yalnızca TAM iade) korundu. 38 yeni test (DAO/adapter/
+  orkestrasyon) + mevcutlar yeşil, ArchUnit 4/4. Canlıda doğrulandı:
+  V031 migration sorunsuz uygulandı, `/actuator/health` → `UP`.
+- **PR-B2 (SMS taşıma) — merge ve deploy edildi** (selfpark-backend PR
+  #126): madde 11.2'nin mantığı `SmsMockPaymentAdapter`'a taşındı (IYZICO'da
+  izlenen desenle aynı). `PaymentMethodAdapter.isAvailable()` eklendi -
+  `PaymentApiImpl.initiate()` bunu herhangi bir DB yazımından ÖNCE kontrol
+  ediyor, madde 12.1'in "mock kapalıyken hiçbir yazım yok" garantisini
+  koruyor. **Kullanıcı onayıyla kapsam genişletildi:** `PayguruMockWebhookController`
+  (`/api/v0/payguru/webhook/callback`, ayrı admin endpoint'i) ve
+  `MockPaymentEvent` tamamen kaldırıldı - madde 1.2'de tespit edilen kod
+  tekrarı (unlock/box kodu üretimi + SMS gönderimi, `LockBoxOperationManager.
+  finalizePaymentAndGenerateUnlockCode`'un neredeyse birebir kopyası) sona
+  erdi; `TwilioSmsWebHookController` artık doğrudan `PaymentApi`+
+  `LockBoxOperationManager` üzerinden gidiyor. 14 test sınıfı (payment+
+  smartlock) yeşil, ArchUnit 4/4. Canlıda doğrulandı: `/actuator/health` →
+  `UP`.
+- **Kalan sıra (madde 10):** PR-B3 (WALLET taşıma + bakiye kuralları) →
+  PR-E (park hardcode kaldırma) → PR-E2 → PR-F (eski kod silme) → PR-9-takip
+  (originId geçişi). IYZICO/SMS/WALLET üçü de artık `PaymentApi` üzerinden
+  tek bir yoldan gidiyor (madde 11.4) - yalnızca WALLET henüz taşınmadı.
