@@ -655,6 +655,21 @@ dosya artık o çalışmanın tek kaynağı, burada tekrarlanmıyor.
   **M2 (sıradaki iş): `PaymentPageController`/`LockPaymentManager` ve
   `PaymentCallbackController`'ı `PaymentApi.initiate()`/`confirm()`'e
   bağlamak**, ayrı commit/PR olarak.
+- **PR-B1a Milestone 2 (controller'ları PaymentApi'ye bağlama) — merge ve
+  deploy edildi** (selfpark-backend PR #122): `PaymentPageController` ve
+  `PaymentCallbackController` artık Iyzico SDK'sını doğrudan çağırmıyor,
+  `PaymentApi.initiate()`/`confirm()`'e devrediyor (HTTP sözleşmeleri/view
+  isimleri değişmedi). **Yan bulgu + düzeltme:** `PaymentConfirmResult`
+  iade akışının bağımlı olduğu `providerPaymentId`'yi taşımıyordu -
+  `LockPaymentManager.refundDeposit()` bunu Iyzico'ya aynen
+  `paymentTransactionId` olarak geri gönderdiği için iç `payment.id`'yi
+  göndermek iadeyi sessizce bozardı; `amount`/`failureMessage` de eksikti
+  (şablonlardaki `${amount}`/`${error}` alanları boş kalırdı) - üçü de
+  eklendi. `prepareCheckoutForm`/`getIyzicoJsUrl` (artık çağıranı kalmayan
+  ölü kod) kaldırıldı. 70 test (12 sınıf) + ArchUnit, hepsi yeşil. Canlıda
+  doğrulandı: `/actuator/health` → `UP`, başlangıç loglarında hata yok.
+  B1a'nın IYZICO tarafı artık uçtan uca bağlı (B1b/B2/B3 ve PR-R/PR-R2 hâlâ
+  ayrı, aşağıdaki go-live kısıtı geçerli).
 - **Go-live kısıtı (tasarım dokümanı madde 10'dan):** PR-R (mutabakat job'ı)
   ve PR-R2 (AlertNotificationService bağlama) merge edilmeden B1a/B1b/B3'ün
   HİÇBİRİ production'da aktif edilemez — M2 tamamlanıp controller'lar
