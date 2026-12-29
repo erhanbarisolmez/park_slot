@@ -763,8 +763,23 @@ dosya artık o çalışmanın tek kaynağı, burada tekrarlanmıyor.
   `ParkExitEventPublisherServiceTest` (5 test) + `ParkExitManagerWalletDebitTest`'e
   3 yeni doğrulama + ArchUnit 4/4, hepsi yeşil. Canlıda doğrulandı:
   `/actuator/health` → `UP`.
+- **PR-9-takip (originId geçişi) — merge ve deploy edildi**
+  (selfpark-backend PR #129): `PaymentAnomalyDetector.REFUND_RATE_ANOMALY`'nin
+  gruplama anahtarı `deviceCode`'dan `originId`'ye taşındı (madde 0/karar 6 -
+  `deviceCode` kaldırma PR'ından ÖNCE merge edilmesi gereken tek kesin kısıt).
+  **Kritik bulgu + düzeltme:** `PaymentEvent.originId` alanı PR-P0'dan beri
+  şemada vardı ama hiçbir producer hiç `setOriginId` çağırmıyordu - alan hep
+  `null` kalıyordu; anahtar değiştirilmeden önce `PaymentEventPublisherService`'in
+  her iki RefundProcessed publish metodu da (`publishRefundProcessedEvent`,
+  `publishRefundProcessedEventReliable`) `originId`'yi doldurmaya güncellendi
+  (bu akışta `deviceCode` ile aynı değer - iade fiziksel kilide bağlı, WALLET
+  tarafındaki originId=userId kararından farklı). Yeni `refundGroupingKey(event)`
+  saf fonksiyonu (originId yoksa deviceCode'a fallback, diğer kurallardaki
+  null-check deseniyle tutarlı) eklendi. Diğer 5 kural ve `evaluateRefundWindow`'un
+  saf eşik mantığı değişmedi (kapsam dışı). Yeni testler (2) + mevcut 4 test
+  etkilenmedi + ArchUnit 4/4, hepsi yeşil. Canlıda doğrulandı: `/actuator/health`
+  → `UP`, tüm anomali topolojileri (PaymentAnomalyDetector dahil) sorunsuz kuruldu.
 - **Kalan sıra (madde 10):** PR-E2 (TASLAK, tasarım onaylı/kod yazılmadı -
   bekletme/kuyruk, çıkışta ödeme sunma, arıza fallback+borç+alarm, personel
-  override) → PR-F (eski kod silme) → PR-9-takip (originId geçişi).
-  IYZICO/SMS/WALLET üçü de artık `PaymentApi` üzerinden tek bir yoldan
-  gidiyor (madde 11.4).
+  override) → PR-F (eski kod silme). IYZICO/SMS/WALLET üçü de artık
+  `PaymentApi` üzerinden tek bir yoldan gidiyor (madde 11.4).
