@@ -731,7 +731,40 @@ dosya artık o çalışmanın tek kaynağı, burada tekrarlanmıyor.
   `LockBoxOperationManager` üzerinden gidiyor. 14 test sınıfı (payment+
   smartlock) yeşil, ArchUnit 4/4. Canlıda doğrulandı: `/actuator/health` →
   `UP`.
-- **Kalan sıra (madde 10):** PR-B3 (WALLET taşıma + bakiye kuralları) →
-  PR-E (park hardcode kaldırma) → PR-E2 → PR-F (eski kod silme) → PR-9-takip
-  (originId geçişi). IYZICO/SMS/WALLET üçü de artık `PaymentApi` üzerinden
-  tek bir yoldan gidiyor (madde 11.4) - yalnızca WALLET henüz taşınmadı.
+- **PR-B3 (WALLET taşıma + bakiye kuralları) — merge ve deploy edildi**
+  (selfpark-backend PR #127): `WalletPaymentAdapter` (yeni) WALLET method'u
+  için iki referenceType'ı kapsıyor - `WALLET_TOPUP` (cüzdana yükleme:
+  gerçek Iyzico non-3DS tahsilatı, `initiate()` yan etkisiz, gerçek şarj
+  `confirm()`'de önce Iyzico'dan sorgulanıp daha önce başarılı tahsilat
+  yoksa yapılıyor - initiate/confirm retry'larına ve ağ hatası sonrası
+  mutabakata karşı aynı korumayla) ve `PARK_EXIT_DEBIT` (park çıkışı
+  düşmesi: sağlayıcı çağrısı yok, `ParkExitManager`'ın verdiği bakiye
+  kararı adaptöre taşınıyor). `PaymentController.not3dSecure` artık
+  `PaymentApi` üzerinden gidiyor (dış HTTP sözleşmesi aynı kaldı).
+  `ParkExitManager.processParkExit`: `pg_advisory_xact_lock(userId)` ile
+  eşzamanlılık kilidi + `park-exit.block-negative-balance.enabled`
+  (varsayılan **kapalı**) bayrağı - kapalıyken yetersiz bakiyede borç
+  kaydıyla geçişe izin veriyor, **PR-E2 deploy olmadan açılmamalı**. 25+
+  yeni test (`WalletPaymentAdapterTest`, `PaymentControllerTest` yeniden
+  yazıldı, `ParkExitManagerWalletDebitTest`) + regresyon (454 test,
+  yalnızca Docker/Kafka Testcontainer gerektirenler ortam kaynaklı hata)
+  + ArchUnit 4/4, hepsi yeşil. Canlıda doğrulandı: `/actuator/health` →
+  `UP`.
+- **PR-E (park, hardcode kaldırma) — merge ve deploy edildi**
+  (selfpark-backend PR #128): `ParkExitEventPublisherService`'teki sabit
+  `PaymentStatus.COMPLETED` kaldırıldı, event artık `PaymentApi.confirm()`
+  (WALLET debit) sonucunu gerçekten taşıyor - yeni `toAvroPaymentStatus()`
+  eşlemesi (SUCCESS→COMPLETED, FAILED→FAILED, PENDING→PENDING,
+  REFUNDED→REFUNDED; bu akışta karşılığı olmayan durumlar için exception).
+  **Davranış notu:** bugün hâlâ tek ulaşılabilir değer SUCCESS→COMPLETED -
+  `ParkExitManager` zaten SUCCESS olmayan her durumda tüm işlemi
+  (`IllegalStateException` ile) rollback ediyor, event publish'e hiç
+  ulaşmıyor; gerçek FAILED senaryosu PR-E2'nin kapsamında. Yeni
+  `ParkExitEventPublisherServiceTest` (5 test) + `ParkExitManagerWalletDebitTest`'e
+  3 yeni doğrulama + ArchUnit 4/4, hepsi yeşil. Canlıda doğrulandı:
+  `/actuator/health` → `UP`.
+- **Kalan sıra (madde 10):** PR-E2 (TASLAK, tasarım onaylı/kod yazılmadı -
+  bekletme/kuyruk, çıkışta ödeme sunma, arıza fallback+borç+alarm, personel
+  override) → PR-F (eski kod silme) → PR-9-takip (originId geçişi).
+  IYZICO/SMS/WALLET üçü de artık `PaymentApi` üzerinden tek bir yoldan
+  gidiyor (madde 11.4).
